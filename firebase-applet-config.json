@@ -1,0 +1,12 @@
+{
+  "projectId": "swift-concord-cdrm3",
+  "appId": "1:1090565056215:web:486c0e5bb6080a40cbb292",
+  "apiKey": "AIzaSyCKIlqlsnrmGxah9sI307ZGxOwtnVtDW7g",
+  "authDomain": "swift-concord-cdrm3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-5bad8aad-63e7-47ae-b3d2-45711b0320af",
+  "storageBucket": "swift-concord-cdrm3.firebasestorage.app",
+  "messagingSenderId": "1090565056215",
+  "measurementId": "",
+  "oAuthClientId": "1090565056215-mpldv60ucpgq7u2e242het9nc3kdrlm0.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

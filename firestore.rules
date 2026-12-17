@@ -1,0 +1,306 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'amirdesign1991@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isActiveUser(userId) {
+      return !exists(/databases/$(database)/documents/users/$(userId)) ||
+        get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+    }
+
+    function isValidInstagramStats(stats) {
+      return stats is map &&
+        stats.keys().hasAll(['followers', 'following', 'postsCount', 'reachScore']) &&
+        stats.keys().hasOnly(['followers', 'following', 'postsCount', 'reachScore', 'engagementRate', 'bio', 'lastAnalyzedAt']) &&
+        stats.followers is int && stats.followers >= 0 &&
+        stats.following is int && stats.following >= 0 &&
+        stats.postsCount is int && stats.postsCount >= 0 &&
+        stats.reachScore is int && stats.reachScore >= 0 && stats.reachScore <= 100 &&
+        (!('engagementRate' in stats) || (stats.engagementRate is number && stats.engagementRate >= 0)) &&
+        (!('bio' in stats) || (stats.bio is string && stats.bio.size() <= 400)) &&
+        (!('lastAnalyzedAt' in stats) || (stats.lastAnalyzedAt is string && stats.lastAnalyzedAt.size() <= 64));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'planTier', 'niche', 'instagramHandle', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'banReason', 'planTier', 'niche', 'instagramHandle', 'instagramConnected', 'instagramStats', 'metaConnected', 'dailyEnergy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['user', 'admin'] &&
+        data.status in ['active', 'banned'] &&
+        (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300)) &&
+        data.planTier in ['free', 'pro'] &&
+        data.niche is string && data.niche.size() <= 200 &&
+        data.instagramHandle is string && data.instagramHandle.size() <= 64 &&
+        (!('instagramConnected' in data) || data.instagramConnected is bool) &&
+        (!('instagramStats' in data) || isValidInstagramStats(data.instagramStats)) &&
+        (!('metaConnected' in data) || data.metaConnected is bool) &&
+        (!('dailyEnergy' in data) || (data.dailyEnergy is int && data.dailyEnergy >= 0 && data.dailyEnergy <= 5)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledStory(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'status', 'aspectRatio', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'title', 'captionText', 'scheduledDate', 'scheduledTime', 'status', 'canvasDataUrl', 'aspectRatio', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('captionText' in data) || (data.captionText is string && data.captionText.size() <= 1000)) &&
+        (!('scheduledDate' in data) || (data.scheduledDate is string && data.scheduledDate.size() <= 20)) &&
+        (!('scheduledTime' in data) || (data.scheduledTime is string && data.scheduledTime.size() <= 10)) &&
+        data.status in ['draft', 'scheduled', 'published'] &&
+        (!('canvasDataUrl' in data) || (data.canvasDataUrl is string && data.canvasDataUrl.size() <= 400000)) &&
+        data.aspectRatio in ['9:16', '4:5', '1:1'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedIdea(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'kind', 'title', 'content', 'sourceAgent', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'kind', 'title', 'content', 'sourceAgent', 'niche', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.userId == userId &&
+        data.kind in ['story', 'reel', 'caption', 'hashtags', 'audit', 'algorithm'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 5000 &&
+        data.sourceAgent is string && data.sourceAgent.size() >= 1 && data.sourceAgent.size() <= 80 &&
+        (!('niche' in data) || (data.niche is string && data.niche.size() <= 200)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAutoReplyRule(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'triggerType', 'keyword', 'replyTemplate', 'tone', 'autoSendEnabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'triggerType', 'keyword', 'replyTemplate', 'tone', 'autoSendEnabled', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.userId == userId &&
+        data.triggerType in ['dm', 'comment'] &&
+        data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 100 &&
+        data.replyTemplate is string && data.replyTemplate.size() >= 1 && data.replyTemplate.size() <= 1200 &&
+        data.tone in ['friendly', 'sales', 'professional'] &&
+        data.autoSendEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyTask(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'dayKey', 'title', 'category', 'completed', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'dayKey', 'title', 'subtitle', 'category', 'completed', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.userId == userId &&
+        data.dayKey is string && data.dayKey.size() >= 1 && data.dayKey.size() <= 20 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300)) &&
+        data.category in ['algorithm', 'content', 'engagement'] &&
+        data.completed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityMessage(data) {
+      return data.keys().hasAll(['id', 'senderId', 'senderName', 'senderHandle', 'recipientId', 'channel', 'text', 'flagged', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'senderId', 'senderName', 'senderHandle', 'recipientId', 'channel', 'text', 'flagged', 'flagReason', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.senderHandle is string && data.senderHandle.size() <= 64 &&
+        isValidId(data.recipientId) &&
+        data.channel in ['support_dm', 'persian_collab', 'direct_peer'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1200 &&
+        data.flagged is bool &&
+        (!('flagReason' in data) || (data.flagReason is string && data.flagReason.size() <= 300)) &&
+        data.status in ['active', 'removed'] &&
+        data.createdAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    match /appConfig/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isVerified() && isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().status == 'active' &&
+        incoming().planTier == 'free' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerified() && isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            existing().status == 'active' &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().planTier == existing().planTier &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'niche', 'instagramHandle', 'instagramConnected',
+              'instagramStats', 'metaConnected', 'dailyEnergy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /stories/{storyId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(storyId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(storyId) &&
+          isValidScheduledStory(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow update: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(storyId) &&
+          isValidScheduledStory(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (
+            isOwner(userId) && isActiveUser(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'captionText', 'scheduledDate', 'scheduledTime', 'status', 'canvasDataUrl', 'aspectRatio', 'updatedAt'
+            ])
+          ));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(storyId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
+
+      match /ideas/{ideaId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(ideaId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(ideaId) &&
+          isValidSavedIdea(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(ideaId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
+
+      match /autoReplies/{ruleId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(ruleId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(ruleId) &&
+          isValidAutoReplyRule(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow update: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(ruleId) &&
+          isValidAutoReplyRule(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (
+            isOwner(userId) && isActiveUser(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'triggerType', 'keyword', 'replyTemplate', 'tone', 'autoSendEnabled', 'updatedAt'
+            ])
+          ));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(ruleId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(taskId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(taskId) &&
+          isValidDailyTask(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow update: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(taskId) &&
+          isValidDailyTask(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (
+            isOwner(userId) && isActiveUser(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'category', 'completed', 'updatedAt'])
+          ));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(taskId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
+    }
+
+    match /communityMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (
+        isAdmin() ||
+        existing().senderId == request.auth.uid ||
+        existing().recipientId == request.auth.uid ||
+        (existing().channel == 'persian_collab' && existing().status == 'active')
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.senderId == request.auth.uid ||
+        resource.data.recipientId == request.auth.uid ||
+        (resource.data.channel == 'persian_collab' && resource.data.status == 'active')
+      );
+      allow create: if isSignedIn() && isVerified() && isValidId(messageId) &&
+        isValidCommunityMessage(incoming()) &&
+        incoming().senderId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().flagged == false &&
+        incoming().createdAt == request.time &&
+        isActiveUser(request.auth.uid);
+      allow update: if isSignedIn() && isVerified() && isValidId(messageId) &&
+        isValidCommunityMessage(incoming()) &&
+        isAdmin() &&
+        incoming().senderId == existing().senderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'flagged', 'flagReason']);
+      allow delete: if isSignedIn() && isVerified() && isValidId(messageId) && (
+        isAdmin() ||
+        (existing().senderId == request.auth.uid && existing().flagged == false && isActiveUser(request.auth.uid))
+      );
+    }
+  }
+}

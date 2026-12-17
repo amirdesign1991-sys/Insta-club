@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "InstaClub member profile, linked Instagram handle, subscription tier, and moderation status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "status": { "type": "string", "enum": ["active", "banned"] },
+        "banReason": { "type": "string", "maxLength": 300 },
+        "planTier": { "type": "string", "enum": ["free", "pro"] },
+        "niche": { "type": "string", "maxLength": 200 },
+        "instagramHandle": { "type": "string", "maxLength": 64 },
+        "instagramConnected": { "type": "boolean" },
+        "metaConnected": { "type": "boolean" },
+        "dailyEnergy": { "type": "integer" },
+        "instagramStats": {
+          "type": "object",
+          "properties": {
+            "followers": { "type": "integer" },
+            "following": { "type": "integer" },
+            "postsCount": { "type": "integer" },
+            "reachScore": { "type": "integer" },
+            "engagementRate": { "type": "number" },
+            "bio": { "type": "string", "maxLength": 400 },
+            "lastAnalyzedAt": { "type": "string", "maxLength": 64 }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "planTier", "niche", "instagramHandle", "createdAt", "updatedAt"]
+    },
+    "ScheduledStory": {
+      "title": "ScheduledStory",
+      "description": "Designed Story Studio canvas project and scheduled notification/publishing slot (max 5 active per day).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "captionText": { "type": "string", "maxLength": 1000 },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "published"] },
+        "canvasDataUrl": { "type": "string", "maxLength": 400000 },
+        "aspectRatio": { "type": "string", "enum": ["9:16", "4:5", "1:1"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "status", "aspectRatio", "createdAt", "updatedAt"]
+    },
+    "SavedIdea": {
+      "title": "SavedIdea",
+      "description": "AI-generated or saved Instagram growth idea, script, caption, or audit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["story", "reel", "caption", "hashtags", "audit", "algorithm"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "content": { "type": "string", "maxLength": 5000 },
+        "sourceAgent": { "type": "string", "maxLength": 80 },
+        "niche": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "kind", "title", "content", "sourceAgent", "createdAt"]
+    },
+    "AutoReplyRule": {
+      "title": "AutoReplyRule",
+      "description": "DM and Comment smart auto-reply template rule prepared for admin assistant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "triggerType": { "type": "string", "enum": ["dm", "comment"] },
+        "keyword": { "type": "string", "maxLength": 100 },
+        "replyTemplate": { "type": "string", "maxLength": 1200 },
+        "tone": { "type": "string", "enum": ["friendly", "sales", "professional"] },
+        "autoSendEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "triggerType", "keyword", "replyTemplate", "tone", "autoSendEnabled", "createdAt", "updatedAt"]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "Daily Instagram algorithm and growth exercise task.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dayKey": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "enum": ["algorithm", "content", "engagement"] },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "dayKey", "title", "category", "completed", "createdAt", "updatedAt"]
+    },
+    "CommunityMessage": {
+      "title": "CommunityMessage",
+      "description": "Internal Persian creator community and direct support message monitored by app admin to prevent fraud.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderHandle": { "type": "string", "maxLength": 64 },
+        "recipientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["support_dm", "persian_collab", "direct_peer"] },
+        "text": { "type": "string", "maxLength": 1200 },
+        "flagged": { "type": "boolean" },
+        "flagReason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "senderHandle", "recipientId", "channel", "text", "flagged", "status", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global InstaClub announcement and daily algorithm rule configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "dailyAlgorithmTip": { "type": "string", "maxLength": 1000 },
+        "announcement": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dailyAlgorithmTip", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and moderation state (private to owner and admin)."
+    },
+    "/users/{userId}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/ScheduledStory" },
+      "description": "User designed stories and scheduled publishing slots."
+    },
+    "/users/{userId}/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/SavedIdea" },
+      "description": "User saved AI ideas and scripts."
+    },
+    "/users/{userId}/autoReplies/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutoReplyRule" },
+      "description": "User DM and comment response templates."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/DailyTask" },
+      "description": "User daily algorithm checklist tasks."
+    },
+    "/communityMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/CommunityMessage" },
+      "description": "Internal Persian creator messages monitored by admin for anti-fraud moderation."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global InstaClub configuration and daily algorithm updates."
+    }
+  }
+}

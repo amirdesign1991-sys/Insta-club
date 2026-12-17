@@ -1,0 +1,6 @@
+{
+  "name": "اینستا کلاب",
+  "description": "تیم هوشمند ایده‌پردازی، طراحی استوری و مدیریت رشد پیج اینستاگرام",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
