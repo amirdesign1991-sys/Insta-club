@@ -10,11 +10,15 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   serverTimestamp,
   setDoc,
-  getDoc,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { UserProfile } from '../types';
@@ -24,7 +28,25 @@ export const ADMIN_EMAIL = 'amirdesign1991@gmail.com';
 export const MOBILE_AUTH_SCHEME = 'ir.dokanoapp.instaclub://auth';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function initFirestoreClient(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initFirestoreClient();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
@@ -83,11 +105,28 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      return;
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (attempt === 0 && (code === 'unavailable' || msg.includes('the client is offline'))) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+      if (msg.includes('permission-denied')) {
+        console.error('Firestore rules denied test/connection read.');
+      }
+      return;
     }
   }
 }
