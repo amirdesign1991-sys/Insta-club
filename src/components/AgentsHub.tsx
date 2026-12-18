@@ -16,12 +16,23 @@ import type {
   AgentCouncilResult,
   AutoReplyRule,
   SavedIdea,
+  SocialPlatform,
   StorySlideDraft,
 } from '../types';
+
+const PLATFORM_OPTIONS: { id: SocialPlatform; label: string }[] = [
+  { id: 'instagram', label: 'اینستاگرام' },
+  { id: 'eitaa', label: 'ایتا' },
+  { id: 'rubika', label: 'روبیکا' },
+  { id: 'bale', label: 'بله' },
+];
 
 interface AgentsHubProps {
   niche: string;
   instagramHandle: string;
+  eitaaHandle?: string;
+  rubikaHandle?: string;
+  baleHandle?: string;
   savedIdeas: SavedIdea[];
   autoReplyRules: AutoReplyRule[];
   onSaveIdea: (idea: {
@@ -59,6 +70,9 @@ const DEPARTMENTS = [
 export const AgentsHub: React.FC<AgentsHubProps> = ({
   niche,
   instagramHandle,
+  eitaaHandle = '',
+  rubikaHandle = '',
+  baleHandle = '',
   savedIdeas,
   autoReplyRules,
   onSaveIdea,
@@ -71,6 +85,16 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
   onToast,
 }) => {
   const [subTab, setSubTab] = useState<'council' | 'creator' | 'admin_dm'>('council');
+  const [targetPlatform, setTargetPlatform] = useState<SocialPlatform>('instagram');
+
+  const activeHandle =
+    targetPlatform === 'eitaa'
+      ? eitaaHandle
+      : targetPlatform === 'rubika'
+        ? rubikaHandle
+        : targetPlatform === 'bale'
+          ? baleHandle
+          : instagramHandle;
 
   // Council state
   const [goal, setGoal] = useState('');
@@ -97,7 +121,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
   const runCouncil = async (customGoal?: string) => {
     const activeGoal = (customGoal ?? goal).trim();
     if (!activeGoal && !niche) {
-      onToast('هدف امروز یا موضوع پیج را وارد کنید.');
+      onToast('هدف امروز یا موضوع پیج/کانال را وارد کنید.');
       return;
     }
     setCouncilLoading(true);
@@ -106,9 +130,10 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          goal: activeGoal || 'افزایش ریچ، تعامل استوری و جذب مشتری',
-          handle: instagramHandle,
+          goal: activeGoal || 'افزایش بازدید و فروش محصول در پیج/کانال',
+          handle: activeHandle,
           niche,
+          platform: targetPlatform,
         }),
       });
       const data = await res.json();
@@ -133,7 +158,8 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
         body: JSON.stringify({
           mode,
           niche,
-          handle: instagramHandle,
+          handle: activeHandle,
+          platform: targetPlatform,
           prompt: creatorPrompt,
         }),
       });
@@ -162,7 +188,8 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
         body: JSON.stringify({
           mode: 'dm_reply',
           niche,
-          handle: instagramHandle,
+          handle: activeHandle,
+          platform: targetPlatform,
           tone: replyTone,
           prompt: incomingMsg,
         }),
@@ -207,6 +234,29 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Target Platform Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] px-4 py-2.5">
+        <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+          پلتفرم هدف تولید محتوا و فروش:
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {PLATFORM_OPTIONS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setTargetPlatform(p.id)}
+              className={`px-3 py-1 rounded-xl text-xs font-bold transition cursor-pointer ${
+                targetPlatform === p.id
+                  ? 'bg-[#7B42F6] text-white'
+                  : 'border border-black/10 dark:border-white/10 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Sub-navigation */}
       <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10">
         {[
@@ -239,13 +289,14 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
           <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold">اتاق هم‌فکری ایجنت‌های رشد پیج</h2>
+                <h2 className="text-base font-bold">اتاق هم‌فکری ایجنت‌های رشد و فروش</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   هر ایجنت مسئول یک دپارتمان است و قبل از پیشنهاد نهایی با بقیه همکارانش مشورت می‌کند.
                 </p>
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {instagramHandle ? `@${instagramHandle}` : 'بدون آیدی'} · {niche || 'حوزه عمومی'}
+                {PLATFORM_OPTIONS.find((p) => p.id === targetPlatform)?.label} ·{' '}
+                {activeHandle ? `@${activeHandle}` : 'بدون آیدی'} · {niche || 'حوزه عمومی'}
               </span>
             </div>
 

@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   Ban,
+  Calculator,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
   Crown,
+  Download,
   ExternalLink,
   Flag,
+  Instagram,
   LogOut,
   Moon,
   Search,
@@ -32,6 +35,8 @@ import type {
 } from '../types';
 
 export type ClubSectionTab = 'subscription' | 'persian_collab' | 'support_dm' | 'admin';
+type AdminSubTab = 'accounting' | 'users_pages' | 'pricing_gateway' | 'moderation';
+type UserFilter = 'all' | 'connected' | 'pro' | 'banned';
 
 interface ClubAndAdminProps {
   profile: UserProfile | null;
@@ -59,6 +64,7 @@ interface ClubAndAdminProps {
     targetUser: UserProfile,
     planTier: 'free' | 'pro',
     durationDays: number,
+    recordAmountToman?: number,
   ) => Promise<void>;
   onAdminSaveAppConfig: (nextConfig: {
     dailyAlgorithmTip: string;
@@ -88,10 +94,22 @@ function formatToman(amount: number): string {
   return new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';
 }
 
-function formatExpiryFa(iso?: string): string {
-  if (!iso) return 'نامحدود';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+function toDateFromFirestore(ts: unknown): Date | null {
+  if (!ts) return null;
+  if (ts instanceof Date) return ts;
+  if (typeof ts === 'object' && ts !== null && 'toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
+    return (ts as { toDate: () => Date }).toDate();
+  }
+  if (typeof ts === 'string' || typeof ts === 'number') {
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+function formatDateFa(val: unknown): string {
+  const d = toDateFromFirestore(val);
+  if (!d) return '—';
   return d.toLocaleDateString('fa-IR');
 }
 
@@ -118,6 +136,8 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
   onToast,
 }) => {
   const [sectionTab, setSectionTab] = useState<ClubSectionTab>(initialSection);
+  const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('accounting');
+  const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [msgText, setMsgText] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -130,6 +150,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
 
   // AppConfig editor state
   const [cfgTip, setCfgTip] = useState(
@@ -180,17 +201,39 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
 
   const myRequests = subscriptionRequests.filter((r) => r.userId === profile?.uid);
   const pendingRequests = subscriptionRequests.filter((r) => r.status === 'pending');
+  const approvedRequests = subscriptionRequests.filter((r) => r.status === 'approved');
 
+  const totalRevenue = approvedRequests.reduce((acc, r) => acc + (r.amountToman || 0), 0);
+  const pendingRevenue = pendingRequests.reduce((acc, r) => acc + (r.amountToman || 0), 0);
+  const now = new Date();
+  const thisMonthRevenue = approvedRequests
+    .filter((r) => {
+      const d = toDateFromFirestore(r.createdAt);
+      return d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    })
+    .reduce((acc, r) => acc + (r.amountToman || 0), 0);
+
+  const hasAnyConnectedPage = (u: UserProfile) =>
+    Boolean(u.instagramHandle || u.eitaaHandle || u.rubikaHandle || u.baleHandle);
+
+  const connectedPagesCount = adminUsers.filter(hasAnyConnectedPage).length;
   const proUsersCount = adminUsers.filter((u) => u.planTier === 'pro').length;
   const bannedUsersCount = adminUsers.filter((u) => u.status === 'banned').length;
 
   const filteredUsers = adminUsers.filter((u) => {
+    if (userFilter === 'connected' && !hasAnyConnectedPage(u)) return false;
+    if (userFilter === 'pro' && u.planTier !== 'pro') return false;
+    if (userFilter === 'banned' && u.status !== 'banned') return false;
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
     return (
       u.displayName.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
-      u.instagramHandle.toLowerCase().includes(q)
+      u.instagramHandle.toLowerCase().includes(q) ||
+      (u.eitaaHandle || '').toLowerCase().includes(q) ||
+      (u.rubikaHandle || '').toLowerCase().includes(q) ||
+      (u.baleHandle || '').toLowerCase().includes(q) ||
+      (u.niche || '').toLowerCase().includes(q)
     );
   });
 
@@ -248,6 +291,30 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
     }
   };
 
+  const handleExportAccountingCsv = () => {
+    const header = ['شناسه', 'تاریخ', 'نام کاربر', 'ایمیل', 'آیدی اینستاگرام', 'پلن', 'مبلغ (تومان)', 'کد پیگیری', 'وضعیت'];
+    const rows = subscriptionRequests.map((r) => [
+      r.id,
+      formatDateFa(r.createdAt),
+      r.userName,
+      r.userEmail,
+      r.instagramHandle ? `@${r.instagramHandle}` : '-',
+      PLAN_LABELS[r.requestedPlan]?.title || r.requestedPlan,
+      String(r.amountToman),
+      r.trackingCode,
+      r.status === 'approved' ? 'تاییدشده' : r.status === 'rejected' ? 'ردشده' : 'در انتظار',
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `instaclub-accounting-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast('فایل اکسل/CSV حسابداری دانلود شد.');
+  };
+
   const copyText = async (text: string, label = 'کپی شد.') => {
     try {
       await navigator.clipboard.writeText(text);
@@ -281,14 +348,35 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {profile
-                  ? `${profile.displayName} · ${profile.instagramHandle ? '@' + profile.instagramHandle : 'پیج متصل نشده'}`
-                  : 'برای همگام‌سازی ابری و مدیریت اشتراک با حساب گوگل وارد شوید'}
+                  ? `${profile.displayName} · ${
+                      [
+                        profile.instagramHandle ? `اینستا: @${profile.instagramHandle}` : '',
+                        profile.eitaaHandle ? `ایتا: @${profile.eitaaHandle}` : '',
+                        profile.rubikaHandle ? `روبیکا: @${profile.rubikaHandle}` : '',
+                        profile.baleHandle ? `بله: @${profile.baleHandle}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'پیج/کانال متصل نشده'
+                    }`
+                  : 'برای همگام‌سازی ابری، اشتراک و پنل مدیریت با گوگل وارد شوید'}
               </p>
-              {profile?.planTier === 'pro' && profile.subscriptionExpiresAt && (
-                <p className="text-[11px] text-emerald-500 font-semibold mt-1">
-                  اعتبار اشتراک تا: {formatExpiryFa(profile.subscriptionExpiresAt)}
-                </p>
-              )}
+              {profile?.planTier === 'pro' && profile.subscriptionExpiresAt && (() => {
+                const expDate = toDateFromFirestore(profile.subscriptionExpiresAt);
+                const daysLeft = expDate ? Math.ceil((expDate.getTime() - Date.now()) / 86_400_000) : null;
+                return (
+                  <p
+                    className={`text-[11px] font-semibold mt-1 tabular-nums ${
+                      daysLeft !== null && daysLeft <= 3 ? 'text-amber-500' : 'text-emerald-500'
+                    }`}
+                  >
+                    اعتبار اشتراک تا: {formatDateFa(profile.subscriptionExpiresAt)}
+                    {daysLeft !== null &&
+                      (daysLeft > 0
+                        ? ` (${daysLeft} روز باقی‌مانده${daysLeft <= 3 ? ' — زمان تمدید نزدیک است' : ''})`
+                        : ' (منقضی‌شده)')}
+                  </p>
+                );
+              })()}
             </div>
             <button
               type="button"
@@ -393,7 +481,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
           <div>
             <h3 className="text-base font-bold">اشتراک حرفه‌ای، باشگاه فارسی و مدیریت</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              ارتقای پلن اشتراک، همکاری با پیج‌های فارسی و ارتباط مستقیم با پشتیبانی
+              ارتقای پلن اشتراک، همکاری با پیج‌های فارسی و دسترسی مدیر کل به حسابداری و کاربران
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-black/5 dark:bg-white/5">
@@ -570,7 +658,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     شماره کارت یا لینک درگاه پرداخت هنوز از پنل مدیریت ثبت نشده است.
                     {isAdmin
-                      ? ' از تب «پنل مدیریت ← تنظیمات اشتراک» شماره کارت یا لینک پرداخت خودتان را وارد کنید.'
+                      ? ' از تب «پنل مدیریت ← قیمت‌ها و درگاه» شماره کارت یا لینک پرداخت خودتان را وارد کنید.'
                       : ' لطفاً از بخش پشتیبانی هماهنگ کنید یا فیش خود را ثبت نمایید.'}
                   </p>
                 )}
@@ -720,398 +808,556 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
 
         {/* TAB 4: FULL ADMIN MANAGEMENT DASHBOARD */}
         {sectionTab === 'admin' && isAdmin && (
-          <div className="space-y-6">
-            {/* Admin KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="space-y-5">
+            {/* Top Admin KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
-                <div className="text-[11px] text-slate-500">کل کاربران</div>
-                <div className="text-xl font-extrabold tabular-nums mt-0.5">{adminUsers.length}</div>
+                <div className="text-[11px] text-slate-500">درآمد کل تاییدشده</div>
+                <div className="text-sm sm:text-base font-extrabold text-emerald-500 tabular-nums mt-0.5">
+                  {formatToman(totalRevenue)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
+                <div className="text-[11px] text-slate-500">درآمد این ماه</div>
+                <div className="text-sm sm:text-base font-extrabold text-[#7B42F6] tabular-nums mt-0.5">
+                  {formatToman(thisMonthRevenue)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
+                <div className="text-[11px] text-slate-500">پیج‌های متصل</div>
+                <div className="text-base font-extrabold text-[#FF3E6C] tabular-nums mt-0.5">
+                  {connectedPagesCount} / {adminUsers.length}
+                </div>
               </div>
               <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
                 <div className="text-[11px] text-slate-500">اشتراک‌های Pro</div>
-                <div className="text-xl font-extrabold text-[#FF3E6C] tabular-nums mt-0.5">
-                  {proUsersCount}
+                <div className="text-base font-extrabold tabular-nums mt-0.5">
+                  {proUsersCount} کاربر
                 </div>
               </div>
-              <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
-                <div className="text-[11px] text-slate-500">فیش‌های در انتظار</div>
-                <div className="text-xl font-extrabold text-amber-500 tabular-nums mt-0.5">
-                  {pendingRequests.length}
-                </div>
-              </div>
-              <div className="rounded-xl border border-black/10 dark:border-white/10 p-3">
-                <div className="text-[11px] text-slate-500">کاربران مسدود</div>
-                <div className="text-xl font-extrabold text-rose-500 tabular-nums mt-0.5">
-                  {bannedUsersCount}
+              <div className="rounded-xl border border-black/10 dark:border-white/10 p-3 col-span-2 sm:col-span-1">
+                <div className="text-[11px] text-slate-500">در انتظار تایید</div>
+                <div className="text-base font-extrabold text-amber-500 tabular-nums mt-0.5">
+                  {pendingRequests.length} فیش
                 </div>
               </div>
             </div>
 
-            {/* 1. Subscription Requests Review */}
-            <div className="space-y-3 pt-2 border-t border-black/10 dark:border-white/10">
-              <h4 className="text-sm font-bold flex items-center gap-1.5">
-                <Crown className="w-4 h-4 text-[#FF3E6C]" />
-                <span>درخواست‌های خرید و ارتقای اشتراک</span>
-              </h4>
-              {subscriptionRequests.length === 0 ? (
-                <p className="text-xs text-slate-500 py-3">هنوز درخواست اشتراکی ثبت نشده است.</p>
-              ) : (
-                <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
-                  {subscriptionRequests.map((req) => (
-                    <div
-                      key={req.id}
-                      className="rounded-xl border border-black/10 dark:border-white/10 p-3 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div>
-                          <span className="font-bold">{req.userName}</span>{' '}
-                          <span className="text-slate-500">({req.userEmail})</span>
-                          {req.instagramHandle && (
-                            <span className="text-[#FF3E6C] mr-1.5">@{req.instagramHandle}</span>
-                          )}
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-lg font-bold ${
-                            req.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : req.status === 'rejected'
-                                ? 'bg-rose-500/15 text-rose-500'
-                                : 'bg-amber-500/15 text-amber-500'
-                          }`}
-                        >
-                          {req.status === 'approved'
-                            ? 'تاییدشده'
-                            : req.status === 'rejected'
-                              ? 'ردشده'
-                              : 'در انتظار تایید'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600 dark:text-slate-300">
-                        {PLAN_LABELS[req.requestedPlan]?.title} ·{' '}
-                        <strong className="tabular-nums">{formatToman(req.amountToman)}</strong> ·
-                        کد پیگیری: <strong>{req.trackingCode}</strong>
-                      </div>
-                      {req.status === 'pending' && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={reviewNotes[req.id] || ''}
-                            onChange={(e) =>
-                              setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
-                            }
-                            placeholder="توضیح مدیر (اختیاری)..."
-                            className="flex-1 min-w-[160px] rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-2.5 py-1.5 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void onAdminReviewSubscription(
-                                req,
-                                true,
-                                reviewNotes[req.id] || 'اشتراک با موفقیت تایید و فعال شد.',
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            تایید و فعال‌سازی Pro
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void onAdminReviewSubscription(
-                                req,
-                                false,
-                                reviewNotes[req.id] || 'کد پیگیری یافت نشد یا نامعتبر است.',
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            رد درخواست
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* 2. Users Roster, Manual Pro Grant & Ban Controls */}
-            <div className="space-y-3 pt-4 border-t border-black/10 dark:border-white/10">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-sm font-bold flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#FF3E6C]" />
-                  <span>مدیریت کاربران، اعطای اشتراک و اخراج</span>
-                </h4>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="جستجوی نام، ایمیل یا پیج..."
-                    className="rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-8 pl-3 py-1.5 text-xs w-56"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
-                {filteredUsers.map((u) => (
-                  <div
-                    key={u.uid}
-                    className="rounded-xl border border-black/10 dark:border-white/10 p-3 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold flex flex-wrap items-center gap-2">
-                        <span>{u.displayName}</span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {u.instagramHandle ? `@${u.instagramHandle}` : 'بدون پیج'}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            u.planTier === 'pro'
-                              ? 'bg-[#7B42F6]/20 text-[#7B42F6]'
-                              : 'bg-black/5 dark:bg-white/10 text-slate-500'
-                          }`}
-                        >
-                          {u.planTier === 'pro' ? 'Pro' : 'رایگان'}
-                        </span>
-                        <span
-                          className={
-                            u.status === 'banned' ? 'text-rose-500' : 'text-emerald-500'
-                          }
-                        >
-                          · {u.status === 'banned' ? 'مسدودشده' : 'فعال'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {u.email}
-                        {u.subscriptionExpiresAt
-                          ? ` · انقضا: ${formatExpiryFa(u.subscriptionExpiresAt)}`
-                          : ''}
-                        {u.banReason ? ` · دلیل مسدودیت: ${u.banReason}` : ''}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {u.planTier === 'free' ? (
-                        <button
-                          type="button"
-                          onClick={() => void onAdminSetUserPlan(u, 'pro', 30)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#7B42F6] text-white text-xs font-semibold cursor-pointer"
-                        >
-                          <Crown className="w-3.5 h-3.5" />
-                          فعال‌سازی ۳۰ روز Pro
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void onAdminSetUserPlan(u, 'free', 0)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/15 dark:border-white/20 text-xs font-semibold cursor-pointer"
-                        >
-                          تغییر به رایگان
-                        </button>
-                      )}
-
-                      {u.uid !== profile?.uid && (
-                        <>
-                          {u.status === 'active' ? (
-                            <>
-                              <input
-                                type="text"
-                                value={banReasons[u.uid] || ''}
-                                onChange={(e) =>
-                                  setBanReasons((prev) => ({ ...prev, [u.uid]: e.target.value }))
-                                }
-                                placeholder="علت مسدودسازی..."
-                                className="rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-2.5 py-1 text-xs w-32"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onAdminToggleBan(
-                                    u,
-                                    true,
-                                    banReasons[u.uid] || 'تخلف یا گزارش کلاهبرداری',
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                                اخراج پیج
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void onAdminToggleBan(u, false, '')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              رفع مسدودیت
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* 3. Global Subscription Prices, Payment Card & Announcement Settings */}
-            <form
-              onSubmit={(e) => void handleSaveConfig(e)}
-              className="space-y-3 pt-4 border-t border-black/10 dark:border-white/10"
-            >
-              <h4 className="text-sm font-bold flex items-center gap-1.5">
-                <Settings2 className="w-4 h-4 text-[#7B42F6]" />
-                <span>تنظیمات اشتراک، شماره کارت/درگاه و اطلاعیه کل سایت</span>
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">قیمت ۱ ماهه (تومان)</label>
-                  <input
-                    type="number"
-                    dir="ltr"
-                    value={cfgPrice1m}
-                    onChange={(e) => setCfgPrice1m(e.target.value)}
-                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">قیمت ۳ ماهه (تومان)</label>
-                  <input
-                    type="number"
-                    dir="ltr"
-                    value={cfgPrice3m}
-                    onChange={(e) => setCfgPrice3m(e.target.value)}
-                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">قیمت ۱ ساله (تومان)</label>
-                  <input
-                    type="number"
-                    dir="ltr"
-                    value={cfgPrice1y}
-                    onChange={(e) => setCfgPrice1y(e.target.value)}
-                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={cfgCardNumber}
-                  onChange={(e) => setCfgCardNumber(e.target.value)}
-                  placeholder="شماره کارت ۱۶ رقمی جهت واریز اشتراک..."
-                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs text-left"
-                />
-                <input
-                  type="text"
-                  value={cfgCardOwner}
-                  onChange={(e) => setCfgCardOwner(e.target.value)}
-                  placeholder="نام صاحب کارت..."
-                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={cfgPayLink}
-                  onChange={(e) => setCfgPayLink(e.target.value)}
-                  placeholder="لینک درگاه پرداخت آنلاین (اختیاری: https://...)"
-                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs text-left"
-                />
-                <input
-                  type="text"
-                  value={cfgSupport}
-                  onChange={(e) => setCfgSupport(e.target.value)}
-                  placeholder="آیدی یا شماره پشتیبانی (مثلاً: @instaclub_support)"
-                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-                />
-              </div>
-
-              <input
-                type="text"
-                value={cfgAnnouncement}
-                onChange={(e) => setCfgAnnouncement(e.target.value)}
-                placeholder="متن بنر اطلاعیه سراسری بالای اپلیکیشن (خالی بگذارید تا نمایش داده نشود)..."
-                className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-              />
-              <input
-                type="text"
-                value={cfgTip}
-                onChange={(e) => setCfgTip(e.target.value)}
-                placeholder="نکته روز الگوریتم..."
-                className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-              />
-
-              <button
-                type="submit"
-                disabled={savingCfg}
-                className="px-4 py-2 rounded-xl bg-[#7B42F6] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-              >
-                {savingCfg ? 'در حال ذخیره...' : 'ذخیره تنظیمات سایت و اشتراک'}
-              </button>
-            </form>
-
-            {/* 4. All Internal DMs & Messages Audit */}
-            <div className="space-y-3 pt-4 border-t border-black/10 dark:border-white/10">
-              <h4 className="text-sm font-bold flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 text-amber-500" />
-                <span>نظارت بر دایرکت‌ها و پیام‌های داخلی (ضدکلاهبرداری)</span>
-              </h4>
-              <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`rounded-xl border p-3 space-y-2 ${
-                      m.flagged
-                        ? 'border-amber-500/40 bg-amber-500/5'
-                        : 'border-black/10 dark:border-white/10'
+            {/* Admin Sub-Navigation */}
+            <div className="flex flex-wrap gap-1.5 border-b border-black/10 dark:border-white/10 pb-3">
+              {[
+                { id: 'accounting' as AdminSubTab, label: 'حسابداری و فیش‌ها', icon: Calculator },
+                { id: 'users_pages' as AdminSubTab, label: 'کاربران، پیج‌ها و اشتراک‌دهی', icon: Users },
+                { id: 'pricing_gateway' as AdminSubTab, label: 'تغییر قیمت‌ها و شماره کارت', icon: Settings2 },
+                { id: 'moderation' as AdminSubTab, label: 'نظارت پیام‌ها', icon: ShieldAlert },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = adminSubTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setAdminSubTab(t.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#7B42F6] text-white'
+                        : 'border border-black/10 dark:border-white/10 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-bold">
-                        {m.senderName} ({m.senderHandle ? `@${m.senderHandle}` : m.senderId.slice(0, 6)})
-                        {' · '}
-                        {m.channel === 'support_dm' ? 'دایرکت پشتیبانی' : 'همکاری فارسی'}
-                        {' · '}
-                        {m.status === 'removed' ? 'حذف‌شده' : 'منتشرشده'}
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ADMIN SUB-TAB 1: ACCOUNTING & SUBSCRIPTION REQUESTS */}
+            {adminSubTab === 'accounting' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold flex items-center gap-1.5">
+                      <Calculator className="w-4 h-4 text-emerald-500" />
+                      <span>دفتر حسابداری و تایید فیش‌های اشتراک</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      مبلغ در انتظار بررسی: <strong className="text-amber-500">{formatToman(pendingRevenue)}</strong> · تعداد کل تراکنش‌ها: {subscriptionRequests.length}
+                    </p>
+                  </div>
+                  {subscriptionRequests.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportAccountingCsv}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/15 dark:border-white/20 text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      خروجی اکسل (CSV)
+                    </button>
+                  )}
+                </div>
+
+                {subscriptionRequests.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    هنوز تراکنش یا درخواست اشتراکی ثبت نشده است.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                    {subscriptionRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="rounded-xl border border-black/10 dark:border-white/10 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold">{req.userName}</span>
+                            <span className="text-slate-500">({req.userEmail})</span>
+                            {req.instagramHandle && (
+                              <span className="text-[#FF3E6C] font-semibold">@{req.instagramHandle}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-slate-500">{formatDateFa(req.createdAt)}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg font-bold ${
+                                req.status === 'approved'
+                                  ? 'bg-emerald-500/15 text-emerald-500'
+                                  : req.status === 'rejected'
+                                    ? 'bg-rose-500/15 text-rose-500'
+                                    : 'bg-amber-500/15 text-amber-500'
+                              }`}
+                            >
+                              {req.status === 'approved'
+                                ? 'تاییدشده'
+                                : req.status === 'rejected'
+                                  ? 'ردشده'
+                                  : 'در انتظار تایید'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+                          <span>{PLAN_LABELS[req.requestedPlan]?.title}</span>
+                          <strong className="text-emerald-500 tabular-nums">
+                            {formatToman(req.amountToman)}
+                          </strong>
+                          <span>کد پیگیری: <strong>{req.trackingCode}</strong></span>
+                          {req.adminNote && <span className="text-slate-500">یادداشت: {req.adminNote}</span>}
+                        </div>
+                        {req.status === 'pending' && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={reviewNotes[req.id] || ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder="توضیح مدیر (اختیاری)..."
+                              className="flex-1 min-w-[160px] rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-2.5 py-1.5 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onAdminReviewSubscription(
+                                  req,
+                                  true,
+                                  reviewNotes[req.id] || 'اشتراک با موفقیت تایید و فعال شد.',
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              تایید و فعال‌سازی Pro
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onAdminReviewSubscription(
+                                  req,
+                                  false,
+                                  reviewNotes[req.id] || 'کد پیگیری یافت نشد یا نامعتبر است.',
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              رد درخواست
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ADMIN SUB-TAB 2: CONNECTED PAGES, USERS & DIRECT SUBSCRIPTION GRANT */}
+            {adminSubTab === 'users_pages' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: 'all' as UserFilter, label: `همه (${adminUsers.length})` },
+                      { id: 'connected' as UserFilter, label: `پیج‌های متصل (${connectedPagesCount})` },
+                      { id: 'pro' as UserFilter, label: `مشترکین Pro (${proUsersCount})` },
+                      { id: 'banned' as UserFilter, label: `مسدود (${bannedUsersCount})` },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setUserFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          userFilter === f.id
+                            ? 'bg-[#FF3E6C] text-white'
+                            : 'border border-black/10 dark:border-white/10 text-slate-500'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="جستجوی نام، ایمیل، @پیج یا حوزه..."
+                      className="rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-8 pl-3 py-1.5 text-xs w-60"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 max-h-[440px] overflow-y-auto pr-1">
+                  {filteredUsers.map((u) => (
+                    <div
+                      key={u.uid}
+                      className="rounded-xl border border-black/10 dark:border-white/10 p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold flex flex-wrap items-center gap-2">
+                            <span>{u.displayName}</span>
+                            {u.instagramHandle && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FF3E6C]/15 text-[#FF3E6C]">
+                                <Instagram className="w-3 h-3" />@{u.instagramHandle}
+                              </span>
+                            )}
+                            {u.eitaaHandle && (
+                              <span className="px-2 py-0.5 rounded-md bg-orange-500/15 text-orange-500">
+                                ایتا: @{u.eitaaHandle}
+                              </span>
+                            )}
+                            {u.rubikaHandle && (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-500">
+                                روبیکا: @{u.rubikaHandle}
+                              </span>
+                            )}
+                            {u.baleHandle && (
+                              <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-500">
+                                بله: @{u.baleHandle}
+                              </span>
+                            )}
+                            {!hasAnyConnectedPage(u) && (
+                              <span className="text-slate-400">پیج/کانال متصل نشده</span>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                u.planTier === 'pro'
+                                  ? 'bg-[#7B42F6]/20 text-[#7B42F6]'
+                                  : 'bg-black/5 dark:bg-white/10 text-slate-500'
+                              }`}
+                            >
+                              {u.planTier === 'pro' ? 'Pro' : 'رایگان'}
+                            </span>
+                            <span
+                              className={
+                                u.status === 'banned' ? 'text-rose-500' : 'text-emerald-500'
+                              }
+                            >
+                              · {u.status === 'banned' ? 'مسدودشده' : 'فعال'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                            <span>{u.email}</span>
+                            {u.niche && <span>حوزه: {u.niche}</span>}
+                            {u.instagramStats && (
+                              <span>
+                                امتیاز رشد: {u.instagramStats.reachScore}/100 · فالوور:{' '}
+                                {u.instagramStats.followers.toLocaleString('fa-IR')}
+                              </span>
+                            )}
+                            {u.subscriptionExpiresAt && (
+                              <span className="text-emerald-500">
+                                انقضا: {formatDateFa(u.subscriptionExpiresAt)}
+                              </span>
+                            )}
+                            {u.banReason && (
+                              <span className="text-rose-500">دلیل مسدودیت: {u.banReason}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Grant Subscription & Moderation Actions */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-black/5 dark:border-white/5">
+                        <input
+                          type="number"
+                          dir="ltr"
+                          value={grantAmounts[u.uid] ?? String(prices.pro_1m)}
+                          onChange={(e) =>
+                            setGrantAmounts((prev) => ({ ...prev, [u.uid]: e.target.value }))
+                          }
+                          placeholder="مبلغ حسابداری (تومان)"
+                          className="rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-2 py-1 text-[11px] w-28 text-left"
+                          title="مبلغ ثبت در حسابداری (تومان)"
+                        />
                         <button
                           type="button"
-                          onClick={() => void onAdminFlagMessage(m, !m.flagged, false)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-500/40 text-amber-500 text-[11px] font-semibold cursor-pointer"
+                          onClick={() =>
+                            void onAdminSetUserPlan(
+                              u,
+                              'pro',
+                              30,
+                              Number(grantAmounts[u.uid] ?? prices.pro_1m) || 0,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#7B42F6] text-white text-[11px] font-semibold cursor-pointer"
                         >
-                          {m.flagged ? <Check className="w-3 h-3" /> : <Flag className="w-3 h-3" />}
-                          {m.flagged ? 'رفع هشدار' : 'مشکوک'}
+                          <Crown className="w-3 h-3" />
+                          +۱ ماه Pro
                         </button>
-                        {m.status !== 'removed' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onAdminSetUserPlan(
+                              u,
+                              'pro',
+                              90,
+                              Number(grantAmounts[u.uid] ?? prices.pro_3m) || 0,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF3E6C] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          +۳ ماه Pro
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onAdminSetUserPlan(
+                              u,
+                              'pro',
+                              365,
+                              Number(grantAmounts[u.uid] ?? prices.pro_1y) || 0,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          +۱ سال Pro
+                        </button>
+                        {u.planTier === 'pro' && (
                           <button
                             type="button"
-                            onClick={() => void onAdminFlagMessage(m, true, true)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            onClick={() => void onAdminSetUserPlan(u, 'free', 0)}
+                            className="px-2.5 py-1.5 rounded-lg border border-black/15 dark:border-white/20 text-[11px] font-semibold cursor-pointer"
                           >
-                            <Trash2 className="w-3 h-3" />
-                            حذف پیام
+                            برگشت به رایگان
                           </button>
+                        )}
+
+                        {u.uid !== profile?.uid && (
+                          <div className="flex items-center gap-1.5 mr-auto">
+                            {u.status === 'active' ? (
+                              <>
+                                <input
+                                  type="text"
+                                  value={banReasons[u.uid] || ''}
+                                  onChange={(e) =>
+                                    setBanReasons((prev) => ({ ...prev, [u.uid]: e.target.value }))
+                                  }
+                                  placeholder="علت مسدودسازی..."
+                                  className="rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-2 py-1 text-[11px] w-28"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onAdminToggleBan(
+                                      u,
+                                      true,
+                                      banReasons[u.uid] || 'تخلف یا گزارش کلاهبرداری',
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  اخراج
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void onAdminToggleBan(u, false, '')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                <UserCheck className="w-3 h-3" />
+                                رفع مسدودیت
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {m.text}
-                    </p>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
+
+            {/* ADMIN SUB-TAB 3: PRICING, PAYMENT CARD, ANNOUNCEMENT */}
+            {adminSubTab === 'pricing_gateway' && (
+              <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">قیمت ۱ ماهه (تومان)</label>
+                    <input
+                      type="number"
+                      dir="ltr"
+                      value={cfgPrice1m}
+                      onChange={(e) => setCfgPrice1m(e.target.value)}
+                      className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">قیمت ۳ ماهه (تومان)</label>
+                    <input
+                      type="number"
+                      dir="ltr"
+                      value={cfgPrice3m}
+                      onChange={(e) => setCfgPrice3m(e.target.value)}
+                      className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">قیمت ۱ ساله (تومان)</label>
+                    <input
+                      type="number"
+                      dir="ltr"
+                      value={cfgPrice1y}
+                      onChange={(e) => setCfgPrice1y(e.target.value)}
+                      className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={cfgCardNumber}
+                    onChange={(e) => setCfgCardNumber(e.target.value)}
+                    placeholder="شماره کارت ۱۶ رقمی جهت واریز اشتراک..."
+                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs text-left"
+                  />
+                  <input
+                    type="text"
+                    value={cfgCardOwner}
+                    onChange={(e) => setCfgCardOwner(e.target.value)}
+                    placeholder="نام صاحب کارت..."
+                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={cfgPayLink}
+                    onChange={(e) => setCfgPayLink(e.target.value)}
+                    placeholder="لینک درگاه پرداخت آنلاین (اختیاری: https://...)"
+                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs text-left"
+                  />
+                  <input
+                    type="text"
+                    value={cfgSupport}
+                    onChange={(e) => setCfgSupport(e.target.value)}
+                    placeholder="آیدی یا شماره پشتیبانی (مثلاً: @instaclub_support)"
+                    className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <input
+                  type="text"
+                  value={cfgAnnouncement}
+                  onChange={(e) => setCfgAnnouncement(e.target.value)}
+                  placeholder="متن بنر اطلاعیه سراسری بالای اپلیکیشن (خالی بگذارید تا نمایش داده نشود)..."
+                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={cfgTip}
+                  onChange={(e) => setCfgTip(e.target.value)}
+                  placeholder="نکته روز الگوریتم..."
+                  className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
+                />
+
+                <button
+                  type="submit"
+                  disabled={savingCfg}
+                  className="px-5 py-2.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {savingCfg ? 'در حال ذخیره...' : 'ذخیره قیمت‌ها، شماره کارت و تنظیمات سایت'}
+                </button>
+              </form>
+            )}
+
+            {/* ADMIN SUB-TAB 4: ANTI-FRAUD MESSAGE MONITORING */}
+            {adminSubTab === 'moderation' && (
+              <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                {messages.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">پیامی ثبت نشده است.</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl border p-3 space-y-2 ${
+                        m.flagged
+                          ? 'border-amber-500/40 bg-amber-500/5'
+                          : 'border-black/10 dark:border-white/10'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold">
+                          {m.senderName} ({m.senderHandle ? `@${m.senderHandle}` : m.senderId.slice(0, 6)})
+                          {' · '}
+                          {m.channel === 'support_dm' ? 'دایرکت پشتیبانی' : 'همکاری فارسی'}
+                          {' · '}
+                          {m.status === 'removed' ? 'حذف‌شده' : 'منتشرشده'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void onAdminFlagMessage(m, !m.flagged, false)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-500/40 text-amber-500 text-[11px] font-semibold cursor-pointer"
+                          >
+                            {m.flagged ? <Check className="w-3 h-3" /> : <Flag className="w-3 h-3" />}
+                            {m.flagged ? 'رفع هشدار' : 'مشکوک'}
+                          </button>
+                          {m.status !== 'removed' && (
+                            <button
+                              type="button"
+                              onClick={() => void onAdminFlagMessage(m, true, true)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              حذف پیام
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {m.text}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

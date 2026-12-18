@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,16 +38,31 @@ function checkRateLimit(ip: string, maxRequests = 60, windowMs = 60_000): boolea
   return true;
 }
 
-function parseInstagramHandle(raw: string): string | null {
+type PlatformKey = 'instagram' | 'eitaa' | 'rubika' | 'bale';
+
+const PLATFORM_LABELS: Record<PlatformKey, string> = {
+  instagram: 'اینستاگرام',
+  eitaa: 'ایتا (Eitaa)',
+  rubika: 'روبیکا (Rubika)',
+  bale: 'بله (Bale)',
+};
+
+function normalizePlatform(raw: unknown): PlatformKey {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'eitaa' || v === 'rubika' || v === 'bale') return v;
+  return 'instagram';
+}
+
+function parsePlatformHandle(raw: string): string | null {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return null;
   let candidate = trimmed;
-  if (/instagram\.com/i.test(candidate)) {
+  if (/(instagram\.com|eitaa\.com|rubika\.ir|ble\.ir|bale\.ai)/i.test(candidate)) {
     try {
       const urlStr = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
       const u = new URL(urlStr);
       const parts = u.pathname.split('/').filter(Boolean);
-      if (parts.length > 0 && !['p', 'reel', 'reels', 'stories', 'explore', 'accounts'].includes(parts[0].toLowerCase())) {
+      if (parts.length > 0 && !['p', 'reel', 'reels', 'stories', 'explore', 'accounts', 'joinchat'].includes(parts[0].toLowerCase())) {
         candidate = parts[0];
       } else {
         return null;
@@ -56,7 +72,7 @@ function parseInstagramHandle(raw: string): string | null {
     }
   }
   candidate = candidate.replace(/^@+/, '').replace(/\/+$/, '').trim();
-  if (!/^[a-zA-Z0-9._]{1,30}$/.test(candidate)) {
+  if (!/^[a-zA-Z0-9._\-]{1,40}$/.test(candidate)) {
     return null;
   }
   return candidate.toLowerCase();
@@ -74,22 +90,33 @@ interface PublicProfileSnapshot {
   reachable: boolean;
   title: string;
   bioSnippet: string;
+  avatarUrl?: string;
   followers: number | null;
   following: number | null;
   postsCount: number | null;
   fetchNote: string;
 }
 
-async function fetchPublicInstagramSnapshot(handle: string): Promise<PublicProfileSnapshot> {
+async function fetchPublicPlatformSnapshot(
+  handle: string,
+  platform: PlatformKey,
+): Promise<PublicProfileSnapshot> {
+  const targetUrls: Record<PlatformKey, string> = {
+    instagram: `https://www.instagram.com/${encodeURIComponent(handle)}/`,
+    eitaa: `https://eitaa.com/${encodeURIComponent(handle)}`,
+    rubika: `https://rubika.ir/${encodeURIComponent(handle)}`,
+    bale: `https://ble.ir/${encodeURIComponent(handle)}`,
+  };
+  const label = PLATFORM_LABELS[platform];
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(`https://www.instagram.com/${encodeURIComponent(handle)}/`, {
+    const res = await fetch(targetUrls[platform], {
       method: 'GET',
       signal: controller.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-        'Accept-Language': 'en-US,en;q=0.9,fa;q=0.8',
+        'Accept-Language': 'fa-IR,fa;q=0.9,en;q=0.8',
       },
     });
     clearTimeout(timeout);
@@ -99,10 +126,11 @@ async function fetchPublicInstagramSnapshot(handle: string): Promise<PublicProfi
         reachable: false,
         title: `@${handle}`,
         bioSnippet: '',
+        avatarUrl: '',
         followers: null,
         following: null,
         postsCount: null,
-        fetchNote: 'درخواست مستقیم به صفحه عمومی اینستاگرام محدود شد؛ تحلیل بر اساس آیدی، حوزه کاری و اطلاعات واردشده انجام شد.',
+        fetchNote: `صفحه عمومی ${label} محدود یا خصوصی بود؛ تحلیل تخصصی فروش و رشد بر اساس آیدی و توضیحات شما انجام شد.`,
       };
     }
     const html = await res.text();
@@ -110,9 +138,12 @@ async function fetchPublicInstagramSnapshot(handle: string): Promise<PublicProfi
       || html.match(/<meta\s+content="([^"]*)"\s+(?:property|name)="og:description"/i);
     const ogTitleMatch = html.match(/<meta\s+(?:property|name)="og:title"\s+content="([^"]*)"/i)
       || html.match(/<meta\s+content="([^"]*)"\s+(?:property|name)="og:title"/i);
+    const ogImageMatch = html.match(/<meta\s+(?:property|name)="og:image"\s+content="([^"]*)"/i)
+      || html.match(/<meta\s+content="([^"]*)"\s+(?:property|name)="og:image"/i);
 
     const ogDesc = ogDescMatch?.[1] || '';
     const ogTitle = ogTitleMatch?.[1] || `@${handle}`;
+    const ogImage = ogImageMatch?.[1] || '';
     const statsMatch = ogDesc.match(/([\d.,]+[KM]?)\s+Followers,\s+([\d.,]+[KM]?)\s+Following,\s+([\d.,]+[KM]?)\s+Posts/i);
 
     return {
@@ -120,12 +151,13 @@ async function fetchPublicInstagramSnapshot(handle: string): Promise<PublicProfi
       reachable: Boolean(ogDesc || statsMatch),
       title: ogTitle.slice(0, 120),
       bioSnippet: ogDesc.slice(0, 350),
+      avatarUrl: ogImage.startsWith('http') ? ogImage.slice(0, 480) : '',
       followers: statsMatch ? parseMetaNumber(statsMatch[1]) : null,
       following: statsMatch ? parseMetaNumber(statsMatch[2]) : null,
       postsCount: statsMatch ? parseMetaNumber(statsMatch[3]) : null,
-      fetchNote: statsMatch
-        ? 'اطلاعات عمومی پیج با موفقیت خوانده شد.'
-        : 'متا دسترسی خواندن جزئیات پست‌ها را از سرور محدود کرده است؛ تحلیل روی اطلاعات در دسترس و حوزه فعالیت شما انجام شد.',
+      fetchNote: statsMatch || ogDesc
+        ? `اطلاعات عمومی کانال/پیج در ${label} با موفقیت خوانده شد.`
+        : `اطلاعات عمومی ${label} محدود بود؛ تحلیل فروش و محتوا بر اساس حوزه کاری شما انجام شد.`,
     };
   } catch {
     clearTimeout(timeout);
@@ -134,11 +166,54 @@ async function fetchPublicInstagramSnapshot(handle: string): Promise<PublicProfi
       reachable: false,
       title: `@${handle}`,
       bioSnippet: '',
+      avatarUrl: '',
       followers: null,
       following: null,
       postsCount: null,
-      fetchNote: 'اتصال مستقیم به صفحه عمومی برقرار نشد؛ تحلیل با تکیه بر اطلاعات و حوزه پیج انجام شد.',
+      fetchNote: `اتصال مستقیم به صفحه عمومی ${label} برقرار نشد؛ تحلیل اختصاصی فروش و رشد روی اطلاعات واردشده انجام شد.`,
     };
+  }
+}
+
+const META_COOKIE_NAME = 'instaclub_meta_sess';
+const EPHEMERAL_COOKIE_SECRET = crypto.randomBytes(32);
+
+function getMetaCookieKey(): Buffer {
+  const secret = (process.env.META_APP_SECRET || process.env.GEMINI_API_KEY || '').trim();
+  if (!secret) return EPHEMERAL_COOKIE_SECRET;
+  return crypto.createHash('sha256').update(`instaclub:${secret}`).digest();
+}
+
+function sealMetaToken(payload: { accessToken: string; createdAt: number }): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getMetaCookieKey(), iv);
+  const raw = JSON.stringify(payload);
+  const encrypted = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+}
+
+function unsealMetaToken(req: express.Request): { accessToken: string } | null {
+  const cookieHeader = req.headers.cookie || '';
+  const match = cookieHeader
+    .split(';')
+    .map((p) => p.trim())
+    .find((p) => p.startsWith(`${META_COOKIE_NAME}=`));
+  if (!match) return null;
+  const rawVal = decodeURIComponent(match.slice(META_COOKIE_NAME.length + 1));
+  try {
+    const buf = Buffer.from(rawVal, 'base64url');
+    if (buf.length < 29) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const enc = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getMetaCookieKey(), iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(dec) as { accessToken?: string };
+    return parsed.accessToken ? { accessToken: parsed.accessToken } : null;
+  } catch {
+    return null;
   }
 }
 
@@ -248,12 +323,160 @@ async function startServer() {
       const redirectUri = (process.env.META_REDIRECT_URI || '').trim() || `${baseUrl}/api/meta/oauth/callback`;
       const tokenUrl = `https://graph.facebook.com/v21.0/oauth/access_token?client_id=${encodeURIComponent(metaAppId)}&redirect_uri=${encodeURIComponent(redirectUri)}&client_secret=${encodeURIComponent(metaAppSecret)}&code=${encodeURIComponent(code)}`;
       const tokenRes = await fetch(tokenUrl);
-      if (!tokenRes.ok) {
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenRes.ok || !tokenJson.access_token) {
         return res.redirect('/?meta=error');
       }
+      const sealed = sealMetaToken({ accessToken: tokenJson.access_token, createdAt: Date.now() });
+      const isHttps = getBaseUrl(req).startsWith('https://');
+      res.cookie(META_COOKIE_NAME, sealed, {
+        httpOnly: true,
+        sameSite: isHttps ? 'none' : 'lax',
+        secure: isHttps,
+        maxAge: 30 * 86_400_000,
+      });
       return res.redirect('/?meta=connected');
     } catch {
       return res.redirect('/?meta=error');
+    }
+  });
+
+  app.post('/api/meta/disconnect', (_req, res) => {
+    res.clearCookie(META_COOKIE_NAME);
+    res.json({ ok: true });
+  });
+
+  // Live Meta Graph API Page + Recent Media viewer (active when user completed Meta OAuth)
+  app.get('/api/meta/page', async (req, res) => {
+    const sess = unsealMetaToken(req);
+    if (!sess) {
+      return res.json({ connected: false, igAccount: null, recentMedia: [] });
+    }
+    try {
+      const pagesRes = await fetch(
+        `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,name,biography,profile_picture_url,followers_count,follows_count,media_count}&access_token=${encodeURIComponent(sess.accessToken)}`,
+      );
+      const pagesData = (await pagesRes.json()) as {
+        data?: { name?: string; instagram_business_account?: Record<string, unknown> }[];
+        error?: { message?: string };
+      };
+      if (!pagesRes.ok || pagesData.error) {
+        return res.json({
+          connected: false,
+          igAccount: null,
+          recentMedia: [],
+          note: pagesData.error?.message || 'نشست متا منقضی شده است.',
+        });
+      }
+      const matchPage = (pagesData.data || []).find((p) => p.instagram_business_account);
+      if (!matchPage?.instagram_business_account) {
+        return res.json({
+          connected: true,
+          igAccount: null,
+          recentMedia: [],
+          note: 'پیج بیزینس متصل به فیسبوک یافت نشد.',
+        });
+      }
+      const igId = String(matchPage.instagram_business_account.id || '');
+      const mediaRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=12&access_token=${encodeURIComponent(sess.accessToken)}`,
+      );
+      const mediaJson = (await mediaRes.json()) as { data?: Record<string, unknown>[] };
+      return res.json({
+        connected: true,
+        pageName: matchPage.name || '',
+        igAccount: matchPage.instagram_business_account,
+        recentMedia: mediaJson.data || [],
+      });
+    } catch {
+      return res.status(502).json({ error: 'خطا در دریافت اطلاعات زنده پیج از متا' });
+    }
+  });
+
+  // Live Meta Graph API Instagram Direct Messages inbox
+  app.get('/api/meta/dms', async (req, res) => {
+    const sess = unsealMetaToken(req);
+    if (!sess) {
+      return res.json({ connected: false, conversations: [] });
+    }
+    try {
+      const convRes = await fetch(
+        `https://graph.facebook.com/v21.0/me/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(10){id,message,from,created_time}&limit=15&access_token=${encodeURIComponent(sess.accessToken)}`,
+      );
+      const convJson = (await convRes.json()) as {
+        data?: {
+          id: string;
+          updated_time?: string;
+          participants?: { data?: { id?: string; username?: string; name?: string }[] };
+          messages?: {
+            data?: {
+              id: string;
+              message?: string;
+              from?: { id?: string; username?: string; name?: string };
+              created_time?: string;
+            }[];
+          };
+        }[];
+        error?: { message?: string };
+      };
+      if (!convRes.ok || convJson.error) {
+        return res.json({
+          connected: false,
+          conversations: [],
+          note: convJson.error?.message || 'دسترسی به دایرکت‌های زنده متا برقرار نشد.',
+        });
+      }
+      const conversations = (convJson.data || []).map((c) => {
+        const participant = c.participants?.data?.[0];
+        return {
+          id: c.id,
+          updated_time: c.updated_time || '',
+          participantName: participant?.username || participant?.name || 'کاربر اینستاگرام',
+          participantId: participant?.id || '',
+          messages: (c.messages?.data || []).map((m) => ({
+            id: m.id,
+            text: m.message || '',
+            fromName: m.from?.username || m.from?.name || '',
+            fromId: m.from?.id || '',
+            createdTime: m.created_time || '',
+          })),
+        };
+      });
+      return res.json({ connected: true, conversations });
+    } catch {
+      return res.status(502).json({ error: 'خطا در دریافت دایرکت‌ها از متا' });
+    }
+  });
+
+  app.post('/api/meta/dms/reply', async (req, res) => {
+    const sess = unsealMetaToken(req);
+    if (!sess) {
+      return res.status(401).json({ error: 'ابتدا اتصال رسمی متا را انجام دهید.' });
+    }
+    const recipientId = String(req.body?.recipientId || '').trim();
+    const messageText = String(req.body?.text || '').trim().slice(0, 1000);
+    if (!recipientId || !messageText) {
+      return res.status(400).json({ error: 'گیرنده و متن پاسخ الزامی است.' });
+    }
+    try {
+      const sendRes = await fetch(
+        `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(sess.accessToken)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipient: { id: recipientId },
+            message: { text: messageText },
+          }),
+        },
+      );
+      const sendJson = (await sendRes.json()) as { error?: { message?: string } };
+      if (!sendRes.ok || sendJson.error) {
+        return res.status(400).json({ error: sendJson.error?.message || 'ارسال پیام در متا ناموفق بود.' });
+      }
+      return res.json({ ok: true });
+    } catch {
+      return res.status(502).json({ error: 'خطا در ارسال پیام به متا' });
     }
   });
 
@@ -289,18 +512,20 @@ async function startServer() {
     });
   });
 
-  // One-click Instagram connection & audit by handle/URL (works immediately without Meta approval)
-  app.post('/api/instagram/connect', async (req, res) => {
+  // One-click multi-platform connection & audit (Instagram, Eitaa, Rubika, Bale)
+  const handlePlatformConnect = async (req: express.Request, res: express.Response) => {
+    const platform = normalizePlatform(req.body?.platform);
+    const platformLabel = PLATFORM_LABELS[platform];
     const rawHandle = String(req.body?.handleOrUrl || '');
     const niche = String(req.body?.niche || '').trim().slice(0, 200);
     const manualBio = String(req.body?.manualBio || '').trim().slice(0, 600);
 
-    const handle = parseInstagramHandle(rawHandle);
+    const handle = parsePlatformHandle(rawHandle);
     if (!handle) {
-      return res.status(400).json({ error: 'آیدی یا لینک پیج اینستاگرام معتبر نیست. مثال: @myshop' });
+      return res.status(400).json({ error: `آیدی یا لینک کانال/پیج ${platformLabel} معتبر نیست. مثال: @myshop` });
     }
 
-    const snapshot = await fetchPublicInstagramSnapshot(handle);
+    const snapshot = await fetchPublicPlatformSnapshot(handle, platform);
 
     try {
       const ai = getAiClient();
@@ -308,13 +533,14 @@ async function startServer() {
         model: 'gemini-4-hydrogen',
         store: false,
         system_instruction:
-          'تو مدیر ارشد آنالیز اینستاگرام در اپلیکیشن فارسی «اینستا کلاب» هستی. تحلیل بسیار دقیق، کاربردی و بدون کلی‌گویی به زبان فارسی روان ارائه بده. اگر آمار دقیق پیج در دسترس نیست، شفاف بنویس و بر اساس حوزه و بایو راهنمایی تخصصی بده.',
-        input: `پیج هدف: @${handle}
-حوزه کاری اعلام‌شده: ${niche || 'نامشخص (از آیدی و بایو استنباط کن)'}
-بایو یا توضیح کاربر: ${manualBio || snapshot.bioSnippet || 'ارسال نشده'}
-آمار عمومی خوانده‌شده: فالوور=${snapshot.followers ?? 'نامشخص'} | پست=${snapshot.postsCount ?? 'نامشخص'} | وضعیت=${snapshot.fetchNote}
+          `تو مدیر ارشد رشد و فروش شبکه‌های اجتماعی و پیام‌رسان‌های ایرانی در «اینستا کلاب» هستی. تحلیل بسیار دقیق، کاربردی و متناسب با پلتفرم «${platformLabel}» (الگوریتم ویترین/روبینو روبیکا، فروش در کانال ایتا، بازوبله و فروشگاه بله، یا اکسپلور اینستاگرام) به فارسی روان بده.`,
+        input: `پلتفرم هدف: ${platformLabel}
+پیج یا کانال: @${handle}
+حوزه کاری یا محصول: ${niche || 'نامشخص (از آیدی و توضیح استنباط کن)'}
+توضیح یا بیو کاربر: ${manualBio || snapshot.bioSnippet || 'ارسال نشده'}
+آمار عمومی: دنبال‌کننده=${snapshot.followers ?? 'نامشخص'} | وضعیت=${snapshot.fetchNote}
 
-یک گزارش ساختاریافته بده شامل نمره بایو، نمره قلاب محتوا، نمره ثبات، امتیاز کلی ریچ (۰ تا ۱۰۰)، ۳ اصلاح فوری همین امروز، ۳ ایده وایرال اختصاصی، و ۳ اسلاید استوری آماده برای اجرا.`,
+گزارش ساختاریافته شامل نمره بیو/توضیحات، نمره قلاب فروش، نمره ثبات، امتیاز کلی رشد/فروش (۰ تا ۱۰۰)، ۳ اصلاح فوری همین امروز برای فروش بیشتر در ${platformLabel}، ۳ ایده محتوای پرفروش اختصاصی، و ۳ اسلاید استوری/بنر معرفی محصول آماده برای اجرا بده.`,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -371,6 +597,7 @@ async function startServer() {
       const audit = JSON.parse(interaction.output_text?.trim() || '{}');
       return res.json({
         connected: true,
+        platform,
         handle,
         snapshot,
         audit,
@@ -378,15 +605,20 @@ async function startServer() {
     } catch (err) {
       return handleAiError(err, res);
     }
-  });
+  };
+
+  app.post('/api/instagram/connect', handlePlatformConnect);
+  app.post('/api/platform/connect', handlePlatformConnect);
 
   // Multi-Agent Company Council (Agents consult with each other to grow the user's page)
   app.post('/api/agents/council', async (req, res) => {
     const goal = String(req.body?.goal || '').trim().slice(0, 600);
     const handle = String(req.body?.handle || '').trim().slice(0, 60);
     const niche = String(req.body?.niche || '').trim().slice(0, 200);
+    const platform = normalizePlatform(req.body?.platform);
+    const platformLabel = PLATFORM_LABELS[platform];
     if (!goal && !niche) {
-      return res.status(400).json({ error: 'لطفاً هدف امروز یا موضوع پیج را بنویسید تا تیم ایجنت‌ها هم‌فکری کنند.' });
+      return res.status(400).json({ error: 'لطفاً هدف امروز یا موضوع پیج/کانال را بنویسید تا تیم ایجنت‌ها هم‌فکری کنند.' });
     }
 
     try {
@@ -395,17 +627,18 @@ async function startServer() {
         model: 'gemini-4-hydrogen',
         store: false,
         system_instruction:
-          'تو هسته هماهنگ‌کننده تیم ۶ ایجنت متخصص اینستاگرام در اپلیکیشن «اینستا کلاب» هستی. ایجنت‌ها مثل کارمندان یک آژانس حرفه‌ای با هم مشورت می‌کنند تا بهترین خروجی رشد پیج فارسی را بسازند. لحن پاسخ کاملاً حرفه‌ای، فارسی امروزی و اجرایی باشد.',
-        input: `پیج: ${handle ? '@' + handle : 'تنظیم‌نشده'}
-حوزه کاری: ${niche || 'عمومی'}
-هدف کاربر در این جلسه: ${goal || 'افزایش ریچ و فروش امروز'}
+          `تو هسته هماهنگ‌کننده تیم ۶ ایجنت متخصص رشد و فروش در «اینستا کلاب» هستی. ایجنت‌ها با هم مشورت می‌کنند تا بهترین خروجی فروش محصول و رشد در «${platformLabel}» بسازند. لحن پاسخ کاملاً حرفه‌ای، فارسی امروزی و اجرایی باشد.`,
+        input: `پلتفرم: ${platformLabel}
+پیج/کانال: ${handle ? '@' + handle : 'تنظیم‌نشده'}
+حوزه کاری و محصول: ${niche || 'عمومی'}
+هدف کاربر در این جلسه: ${goal || 'افزایش بازدید و فروش محصول امروز'}
 
 لطفاً خروجی جلسه هم‌فکری ایجنت‌ها را بده:
-1) ایجنت آنالیز پیج (نقطه ضعف و فرصت فعلی)
-2) ایجنت شکارچی ایده و ترند (ایده وایرال از بهترین حوزه‌ها متناسب با این پیج)
-3) ایجنت مربی الگوریتم (قانون روز الگوریتم اینستاگرام و تمرین عملی امروز)
-4) ایجنت طراح استوری (۳ اسلاید پشت‌سرهم آماده طراحی با تیتر کوتاه و CTA)
-5) ایجنت ادمین دایرکت و کامنت (کلمه کلیدی و متن پاسخ آماده برای تبدیل کامنت/دایرکت به مشتری)
+1) ایجنت آنالیز پیج/کانال (نقطه ضعف و فرصت فعلی در ${platformLabel})
+2) ایجنت شکارچی ایده و ترند (ایده وایرال از بهترین حوزه‌ها متناسب با فروش در ${platformLabel})
+3) ایجنت مربی الگوریتم و فروش (قانون روز و تمرین عملی امروز)
+4) ایجنت طراح بنر و استوری (۳ اسلاید پشت‌سرهم آماده طراحی با تیتر کوتاه و CTA)
+5) ایجنت ادمین پاسخگو و فروش (کلمه کلیدی و متن پاسخ آماده برای تبدیل پیام/کامنت به خرید)
 6) جمع‌بندی مدیرکل رشد (نتیجه مشورت ایجنت‌ها با هم و اولویت شماره ۱ امروز)`,
         response_format: {
           type: 'text',
@@ -479,20 +712,22 @@ async function startServer() {
     const promptText = String(req.body?.prompt || '').trim().slice(0, 1200);
     const handle = String(req.body?.handle || '').trim().slice(0, 60);
     const tone = String(req.body?.tone || 'friendly').slice(0, 30);
+    const platform = normalizePlatform(req.body?.platform);
+    const platformLabel = PLATFORM_LABELS[platform];
 
     if (!niche && !promptText) {
-      return res.status(400).json({ error: 'موضوع پیج یا متن درخواست را وارد کنید.' });
+      return res.status(400).json({ error: 'موضوع پیج/کانال یا متن درخواست را وارد کنید.' });
     }
 
     const instructions: Record<string, string> = {
-      story: 'تو ایجنت طراح استوری اینستا کلاب هستی. یک سناریوی ۳ تا ۵ استوری پربازده با تیتر کوتاه برای استوری‌فونت، متن تعاملی و استیکر CTA بنویس.',
-      reel: 'تو ایجنت سناریونویس ریلز اینستا کلاب هستی. قلاب ۳ ثانیه اول، متن روی تصویر (Cover Title)، ساختار بدنه و دعوت به عمل (CTA) برای اشتراک‌گذاری و ذخیره بنویس.',
-      caption: 'تو ایجنت کپی‌رایتر اینستا کلاب هستی. یک کپشن خوانا با خط اول میخکوب‌کننده، پاراگراف‌بندی مرتب و سوال آخر برای گرفتن کامنت بنویس.',
-      hashtags: 'تو ایجنت سئو و جستجوی اینستاگرام هستی. ترکیبی از کلمات کلیدی جستجوی اینستاگرام و ۱۲ هشتگ فارسی هدفمند و دقیق ارائه بده.',
-      dm_reply: `تو ایجنت ادمین دایرکت و کامنت اینستا کلاب هستی. با لحن «${tone}» یک پاسخ سریع، محترمانه، اعتمادساز و منجر به تعامل یا فروش بنویس.`,
-      trends_radar: 'تو ایجنت شکارچی ترندهای بین‌حوزه‌ای هستی. ۵ ایده وایرال از بهترین حوزه‌های اینستاگرام (آموزشی، پشت‌صحنه، مقایسه، چالش و داستان‌گویی) را با این پیج تطبیق بده و توضیح بده چرا الان جواب می‌دهند.',
-      algorithm_daily: 'تو ایجنت مربی الگوریتم اینستاگرام هستی. بر اساس معیارهای کلیدی الگوریتم (Watch Time، DM Sends، Saves، Reply استوری) تحلیل امروز و ۵ تمرین دقیق عملی امروز را بنویس.',
-      chat: 'تو مشاور ارشد رشد پیج در اینستا کلاب هستی. پاسخ شفاف، مرحله‌به‌مرحله و اجرایی به زبان فارسی بده.',
+      story: `تو ایجنت طراح استوری و بنر فروش در ${platformLabel} هستی. یک سناریوی ۳ تا ۵ اسلایدی پربازده با تیتر کوتاه و دعوت به خرید/پیام (CTA) بنویس.`,
+      reel: `تو ایجنت سناریونویس ویدیو/ریلز برای ${platformLabel} هستی. قلاب ۳ ثانیه اول، متن روی تصویر کاور، ساختار بدنه و دعوت به عمل (CTA) بنویس.`,
+      caption: `تو ایجنت کپی‌رایتر فروش محصول در ${platformLabel} هستی. یک متن معرفی محصول با قلاب قوی، ویژگی‌ها، اعتمادسازی و دکمه اقدام بنویس.`,
+      hashtags: `تو ایجنت سئو و جستجو در ${platformLabel} هستی. کلمات کلیدی جستجو و ۱۲ هشتگ/برچسب فارسی هدفمند برای جذب خریدار ارائه بده.`,
+      dm_reply: `تو ایجنت ادمین فروش و پشتیبانی در ${platformLabel} هستی. با لحن «${tone}» یک پاسخ سریع، محترمانه، اعتمادساز و منجر به ثبت سفارش بنویس.`,
+      trends_radar: `تو ایجنت شکارچی ترندهای فروش در ${platformLabel} هستی. ۵ ایده وایرال و پرفروش متناسب با این حوزه را پیشنهاد بده.`,
+      algorithm_daily: `تو ایجنت مربی رشد و فروش در ${platformLabel} هستی. تحلیل امروز و ۵ تمرین دقیق عملی برای افزایش بازدید و سفارش امروز را بنویس.`,
+      chat: `تو مشاور ارشد فروش محصول و رشد در ${platformLabel} هستی. پاسخ شفاف، مرحله‌به‌مرحله و اجرایی به زبان فارسی بده.`,
     };
 
     try {
@@ -501,7 +736,7 @@ async function startServer() {
         model: 'gemini-4-hydrogen',
         store: false,
         system_instruction: instructions[mode] || instructions.chat,
-        input: `پیج: ${handle ? '@' + handle : 'عمومی'}\nحوزه کاری: ${niche || 'عمومی'}\nدرخواست: ${promptText || 'تولید محتوای پربازده متناسب با پیج'}`,
+        input: `پلتفرم: ${platformLabel}\nپیج/کانال: ${handle ? '@' + handle : 'عمومی'}\nحوزه کاری و محصول: ${niche || 'عمومی'}\nدرخواست: ${promptText || 'تولید محتوای پرفروش متناسب با پیج یا کانال'}`,
       });
       return res.json({ text: interaction.output_text || '' });
     } catch (err) {

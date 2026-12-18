@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Clock,
   Crown,
   Instagram,
   Link2,
+  MessageCircle,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -14,10 +15,43 @@ import type {
   AppTab,
   InstagramAuditResult,
   ScheduledStory,
+  SocialPlatform,
   StorySlideDraft,
   UserProfile,
 } from '../types';
 import type { ClubSectionTab } from './ClubAndAdmin';
+
+const PLATFORM_META: {
+  id: SocialPlatform;
+  label: string;
+  placeholder: string;
+  badgeClass: string;
+}[] = [
+  {
+    id: 'instagram',
+    label: 'اینستاگرام',
+    placeholder: '@yourpage or instagram.com/yourpage',
+    badgeClass: 'bg-[#FF3E6C]/15 text-[#FF3E6C] border-[#FF3E6C]/40',
+  },
+  {
+    id: 'eitaa',
+    label: 'ایتا',
+    placeholder: '@channel_id or eitaa.com/channel_id',
+    badgeClass: 'bg-orange-500/15 text-orange-500 border-orange-500/40',
+  },
+  {
+    id: 'rubika',
+    label: 'روبیکا',
+    placeholder: '@page_id or rubika.ir/page_id',
+    badgeClass: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40',
+  },
+  {
+    id: 'bale',
+    label: 'بله',
+    placeholder: '@shop_id or ble.ir/shop_id',
+    badgeClass: 'bg-sky-500/15 text-sky-500 border-sky-500/40',
+  },
+];
 
 const ENERGY_LEVELS = [
   { level: 5, label: 'پرانرژی', hint: 'امروز بهترین زمان ضبط یک ریلز وایرال و ۳ استوری تعاملی است.', color: 'border-emerald-500 text-emerald-500 bg-emerald-500/10' },
@@ -32,11 +66,24 @@ interface HomeViewProps {
   isAdmin: boolean;
   scheduledStories: ScheduledStory[];
   auditResult: InstagramAuditResult | null;
-  onConnectInstagram: (handleOrUrl: string, niche: string, manualBio: string) => Promise<void>;
+  onConnectPlatform: (
+    handleOrUrl: string,
+    niche: string,
+    manualBio: string,
+    platform: SocialPlatform,
+  ) => Promise<void>;
   onSelectEnergy: (level: number) => Promise<void>;
   onNavigate: (tab: AppTab) => void;
   onOpenClubSection: (section: ClubSectionTab) => void;
   onSendSlidesToStoryStudio: (slides: StorySlideDraft[]) => void;
+}
+
+function getHandleForPlatform(profile: UserProfile | null, platform: SocialPlatform): string {
+  if (!profile) return '';
+  if (platform === 'eitaa') return profile.eitaaHandle || '';
+  if (platform === 'rubika') return profile.rubikaHandle || '';
+  if (platform === 'bale') return profile.baleHandle || '';
+  return profile.instagramHandle || '';
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -44,16 +91,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isAdmin,
   scheduledStories,
   auditResult,
-  onConnectInstagram,
+  onConnectPlatform,
   onSelectEnergy,
   onNavigate,
   onOpenClubSection,
   onSendSlidesToStoryStudio,
 }) => {
-  const [handleInput, setHandleInput] = useState(profile?.instagramHandle || '');
-  const [nicheInput, setNicheInput] = useState(profile?.niche || '');
+  const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatform>('instagram');
+  const [handleInput, setHandleInput] = useState('');
+  const [nicheInput, setNicheInput] = useState('');
   const [bioInput, setBioInput] = useState('');
   const [connecting, setConnecting] = useState(false);
+  const [showConnectForm, setShowConnectForm] = useState(false);
+
+  useEffect(() => {
+    setHandleInput(getHandleForPlatform(profile, selectedPlatform));
+  }, [profile, selectedPlatform]);
+
+  useEffect(() => {
+    if (profile?.niche) {
+      setNicheInput((prev) => prev || profile.niche);
+    }
+  }, [profile?.niche]);
 
   const energy = profile?.dailyEnergy || 0;
   const activeEnergy = ENERGY_LEVELS.find((e) => e.level === energy);
@@ -62,13 +121,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
     auditResult?.audit.reachScore ?? profile?.instagramStats?.reachScore ?? 0;
 
   const nextStory = scheduledStories.find((s) => s.status === 'scheduled');
+  const activePlatformMeta = PLATFORM_META.find((p) => p.id === selectedPlatform) || PLATFORM_META[0];
+  const connectedChannels = [
+    profile?.instagramHandle ? { label: 'اینستاگرام', handle: profile.instagramHandle, cls: 'bg-[#FF3E6C]/15 text-[#FF3E6C]' } : null,
+    profile?.eitaaHandle ? { label: 'ایتا', handle: profile.eitaaHandle, cls: 'bg-orange-500/15 text-orange-500' } : null,
+    profile?.rubikaHandle ? { label: 'روبیکا', handle: profile.rubikaHandle, cls: 'bg-emerald-500/15 text-emerald-500' } : null,
+    profile?.baleHandle ? { label: 'بله', handle: profile.baleHandle, cls: 'bg-sky-500/15 text-sky-500' } : null,
+  ].filter(Boolean) as { label: string; handle: string; cls: string }[];
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!handleInput.trim()) return;
     setConnecting(true);
     try {
-      await onConnectInstagram(handleInput.trim(), nicheInput.trim(), bioInput.trim());
+      await onConnectPlatform(
+        handleInput.trim(),
+        nicheInput.trim(),
+        bioInput.trim(),
+        selectedPlatform,
+      );
     } finally {
       setConnecting(false);
     }
@@ -87,16 +158,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="relative z-10 bg-gradient-to-l from-[#0B0D14]/95 via-[#0B0D14]/75 to-[#0B0D14]/40 p-6 sm:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div className="max-w-xl space-y-3">
             <div className="text-xs font-semibold text-[#FF3E6C]">
-              اینستا کلاب · دستیار و استودیوی هوشمند اینستاگرام
+              اینستا کلاب · دستیار هوشمند رشد و فروش در اینستاگرام، ایتا، روبیکا و بله
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-              تیم هوشمند ایده‌پردازی، طراحی استوری و رشد پیج شما
+              تیم هوشمند ایده‌پردازی، طراحی استوری و افزایش فروش پیج و کانال شما
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              پیجتان را با یک کلیک وصل کنید تا ۶ ایجنت متخصص استوری بسازند، زمان انتشار را در نوار
-              وضعیت گوشی یادآوری کنند، و کامنت و دایرکت‌ها را مدیریت کنند.
+              پیج اینستاگرام یا کانال فروش خود در ایتا، روبیکا و بله را با یک کلیک وصل کنید تا ۶ ایجنت
+              متخصص سناریوی فروش بسازند، استوری آماده کنند و سفارش‌ها را بیشتر کنند.
             </p>
             <div className="flex flex-wrap gap-2.5 pt-1">
+              {connectedChannels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('mypage')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-950 text-xs font-extrabold hover:opacity-90 transition cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#FF3E6C]" />
+                  مشاهده پیج و چک دایرکت
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('story')}
@@ -165,9 +246,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
             <div className="min-w-0 space-y-1">
-              <div className="text-xs font-bold">امتیاز رشد پیج</div>
+              <div className="text-xs font-bold">امتیاز رشد و فروش</div>
               <div className="text-[11px] text-slate-400 truncate">
-                {profile?.instagramHandle ? `@${profile.instagramHandle}` : 'پیج متصل نشده'}
+                {connectedChannels.length > 0
+                  ? `${connectedChannels.length} پیج/کانال متصل`
+                  : 'هنوز پیجی متصل نشده'}
               </div>
               <div className="text-[11px] font-semibold text-amber-400">
                 {profile?.planTier === 'pro' ? 'اشتراک Pro' : 'پلن رایگان'}
@@ -183,66 +266,138 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* Main Grid: One-click Instagram Connection + Energy Check-in */}
+      {/* Main Grid: One-click Multi-Platform Connection + Energy Check-in */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* One-Click Instagram Connect & Analysis */}
+        {/* One-Click Multi-Platform Connect & Saved Pages */}
         <div className="lg:col-span-7 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold flex items-center gap-2">
-                <Instagram className="w-4 h-4 text-[#FF3E6C]" />
-                <span>اتصال یک‌کلیکی و آنالیز پیج اینستاگرام</span>
+                {selectedPlatform === 'instagram' ? (
+                  <Instagram className="w-4 h-4 text-[#FF3E6C]" />
+                ) : (
+                  <MessageCircle className="w-4 h-4 text-[#7B42F6]" />
+                )}
+                <span>
+                  {connectedChannels.length > 0
+                    ? 'پیج‌ها و کانال‌های ذخیره‌شده شما'
+                    : 'اتصال یک‌کلیکی پیج و کانال فروش'}
+                </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                فقط آیدی یا لینک پیجتان را بزنید تا بدون نیاز به کد متا، پیجتان فوری آنالیز و به اپ وصل شود.
+                {connectedChannels.length > 0
+                  ? 'پیج شما در حساب ذخیره شده است؛ بدون نیاز به ورود مجدد، مستقیم وارد صفحه و دایرکت شوید.'
+                  : 'فقط یک بار پلتفرم و آیدی پیج/کانال خود را وارد کنید تا برای همیشه ذخیره شود.'}
               </p>
             </div>
+            {connectedChannels.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowConnectForm((v) => !v)}
+                className="px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 text-xs font-semibold cursor-pointer"
+              >
+                {showConnectForm ? 'بستن فرم اتصال' : 'افزودن / تغییر پیج'}
+              </button>
+            )}
           </div>
 
-          <form onSubmit={(e) => void handleConnect(e)} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="relative">
+          {connectedChannels.length > 0 && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {connectedChannels.map((c) => (
+                  <span key={c.label} className={`px-2.5 py-1 rounded-lg font-bold ${c.cls}`}>
+                    {c.label}: @{c.handle}
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('mypage')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF3E6C] text-white text-xs font-bold cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                مشاهده پیج و چک دایرکت
+              </button>
+            </div>
+          )}
+
+          {(connectedChannels.length === 0 || showConnectForm) && (
+            <>
+              {/* 4-Platform Selector */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {PLATFORM_META.map((plat) => {
+                  const active = selectedPlatform === plat.id;
+                  const hasHandle = Boolean(getHandleForPlatform(profile, plat.id));
+                  return (
+                    <button
+                      key={plat.id}
+                      type="button"
+                      onClick={() => setSelectedPlatform(plat.id)}
+                      className={`py-2 px-2 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                        active
+                          ? plat.badgeClass
+                          : 'border-black/10 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <span>{plat.label}</span>
+                      {hasHandle && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <form onSubmit={(e) => void handleConnect(e)} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={handleInput}
+                      onChange={(e) => setHandleInput(e.target.value)}
+                      placeholder={activePlatformMeta.placeholder}
+                      className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2.5 text-sm text-left"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={nicheInput}
+                    onChange={(e) => setNicheInput(e.target.value)}
+                    placeholder="محصول یا حوزه کاری (مثلاً: فروش پوشاک، لوازم آرایشی)"
+                    className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2.5 text-sm"
+                  />
+                </div>
+
                 <input
                   type="text"
-                  dir="ltr"
-                  value={handleInput}
-                  onChange={(e) => setHandleInput(e.target.value)}
-                  placeholder="@yourpage or instagram.com/yourpage"
-                  className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2.5 text-sm text-left"
+                  value={bioInput}
+                  onChange={(e) => setBioInput(e.target.value)}
+                  placeholder={`توضیحات کانال یا بیو پیج در ${activePlatformMeta.label} و محصولات اصلی (اختیاری)`}
+                  className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
                 />
-              </div>
-              <input
-                type="text"
-                value={nicheInput}
-                onChange={(e) => setNicheInput(e.target.value)}
-                placeholder="حوزه کاری (مثلاً: آنلاین‌شاپ پوشاک، مشاور)"
-                className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2.5 text-sm"
-              />
-            </div>
 
-            <input
-              type="text"
-              value={bioInput}
-              onChange={(e) => setBioInput(e.target.value)}
-              placeholder="متن بایو یا توضیح پیج (اختیاری — اگر پیج پرایوت است بنویسید)"
-              className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-2 text-xs"
-            />
-
-            <button
-              type="submit"
-              disabled={connecting}
-              className="w-full py-3 px-4 rounded-xl bg-[#FF3E6C] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-60 cursor-pointer flex items-center justify-center gap-2"
-            >
-              <Link2 className="w-4 h-4" />
-              {connecting ? 'در حال اتصال و آنالیز با هوش مصنوعی...' : 'اتصال و آنالیز فوری پیج'}
-            </button>
-          </form>
+                <button
+                  type="submit"
+                  disabled={connecting}
+                  className="w-full py-3 px-4 rounded-xl bg-[#FF3E6C] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-60 cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <Link2 className="w-4 h-4" />
+                  {connecting
+                    ? `در حال اتصال و آنالیز در ${activePlatformMeta.label}...`
+                    : `اتصال، ذخیره همیشگی و آنالیز ${activePlatformMeta.label}`}
+                </button>
+              </form>
+            </>
+          )}
 
           {auditResult && (
             <div className="space-y-3 pt-2 border-t border-black/10 dark:border-white/10">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-[#FF3E6C]">
-                  نتیجه آنالیز @{auditResult.handle}
+                  نتیجه آنالیز @{auditResult.handle} (
+                  {PLATFORM_META.find((p) => p.id === (auditResult.platform || 'instagram'))?.label}
+                  )
                 </span>
                 <span className="text-slate-500 dark:text-slate-400">
                   {auditResult.audit.inferredNiche}
@@ -254,13 +409,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="text-lg font-extrabold tabular-nums text-[#FF3E6C]">
                     {auditResult.audit.bioScore}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">نمره بایو</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">نمره بیو</div>
                 </div>
                 <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-2.5">
                   <div className="text-lg font-extrabold tabular-nums text-[#7B42F6]">
                     {auditResult.audit.hookScore}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">نمره قلاب</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">نمره قلاب فروش</div>
                 </div>
                 <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-2.5">
                   <div className="text-lg font-extrabold tabular-nums text-emerald-500">

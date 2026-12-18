@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -15,10 +16,12 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
   Bot,
   CalendarCheck2,
   Crown,
   Home,
+  LayoutGrid,
   Megaphone,
   Palette,
   ShieldAlert,
@@ -28,6 +31,7 @@ import {
 import { AgentsHub } from './components/AgentsHub';
 import { ClubAndAdmin, type ClubSectionTab } from './components/ClubAndAdmin';
 import { HomeView } from './components/HomeView';
+import { MyPageView } from './components/MyPageView';
 import { PlanAndSchedule } from './components/PlanAndSchedule';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { StoryStudio } from './components/StoryStudio';
@@ -47,11 +51,14 @@ import type {
   AppTab,
   AutoReplyRule,
   CommunityMessage,
+  ConnectedPage,
   DailyTask,
+  DmThread,
   InstagramAuditResult,
   MetaStatus,
   SavedIdea,
   ScheduledStory,
+  SocialPlatform,
   StorySlideDraft,
   SubscriptionPlanId,
   SubscriptionRequest,
@@ -60,11 +67,14 @@ import type {
 
 const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'خانه', icon: Home },
-  { id: 'story', label: 'طراحی استوری', icon: Palette },
-  { id: 'agents', label: 'تیم ایجنت‌ها', icon: Bot },
+  { id: 'mypage', label: 'پیج من', icon: LayoutGrid },
+  { id: 'story', label: 'استوری', icon: Palette },
+  { id: 'agents', label: 'ایجنت‌ها', icon: Bot },
   { id: 'plan', label: 'برنامه', icon: CalendarCheck2 },
-  { id: 'club', label: 'کلاب و اشتراک', icon: UserCircle2 },
+  { id: 'club', label: 'کلاب', icon: UserCircle2 },
 ];
+
+const PENDING_PAGE_STORAGE_KEY = 'instaclub_pending_page_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
@@ -77,6 +87,8 @@ export default function App() {
   const [savedIdeas, setSavedIdeas] = useState<SavedIdea[]>([]);
   const [autoReplyRules, setAutoReplyRules] = useState<AutoReplyRule[]>([]);
   const [tasks, setTasks] = useState<DailyTask[]>([]);
+  const [savedPages, setSavedPages] = useState<ConnectedPage[]>([]);
+  const [dmThreads, setDmThreads] = useState<DmThread[]>([]);
   const [messages, setMessages] = useState<CommunityMessage[]>([]);
   const [subscriptionRequests, setSubscriptionRequests] = useState<SubscriptionRequest[]>([]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
@@ -136,6 +148,8 @@ export default function App() {
         setSavedIdeas([]);
         setAutoReplyRules([]);
         setTasks([]);
+        setSavedPages([]);
+        setDmThreads([]);
         setMessages([]);
         setSubscriptionRequests([]);
         setAppConfig(null);
@@ -191,6 +205,18 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`),
     );
 
+    const unsubPages = onSnapshot(
+      query(collection(db, `users/${uid}/connectedPages`), limit(10)),
+      (snap) => setSavedPages(snap.docs.map((d) => d.data() as ConnectedPage)),
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/connectedPages`),
+    );
+
+    const unsubDmThreads = onSnapshot(
+      query(collection(db, `users/${uid}/dmThreads`), orderBy('createdAt', 'desc'), limit(40)),
+      (snap) => setDmThreads(snap.docs.map((d) => d.data() as DmThread)),
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/dmThreads`),
+    );
+
     return () => {
       unsubProfile();
       unsubAppConfig();
@@ -198,6 +224,8 @@ export default function App() {
       unsubIdeas();
       unsubRules();
       unsubTasks();
+      unsubPages();
+      unsubDmThreads();
     };
   }, [authReady, user]);
 
@@ -283,6 +311,180 @@ export default function App() {
     useCallback((title, body) => setAlertBanner({ title, body }), []),
   );
 
+  // Compute remaining Pro days for 3-day expiration notification
+  const subscriptionDaysLeft = (() => {
+    if (profile?.planTier !== 'pro' || !profile.subscriptionExpiresAt) return null;
+    const ms = new Date(profile.subscriptionExpiresAt).getTime();
+    if (Number.isNaN(ms)) return null;
+    return Math.ceil((ms - Date.now()) / 86_400_000);
+  })();
+
+  useEffect(() => {
+    if (!user || subscriptionDaysLeft === null || subscriptionDaysLeft > 3) return;
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const alertKey = `instaclub_sub_warn_${user.uid}_${todayISO}`;
+    try {
+      if (window.localStorage.getItem(alertKey)) return;
+      window.localStorage.setItem(alertKey, '1');
+    } catch {
+      // ignore storage restrictions
+    }
+    const title =
+      subscriptionDaysLeft <= 0
+        ? 'اشتراک Pro شما به پایان رسید | اینستا کلاب'
+        : `هشدار تمدید: فقط ${subscriptionDaysLeft} روز از اشتراک شما باقی مانده`;
+    const body =
+      subscriptionDaysLeft <= 0
+        ? 'برای حفظ دسترسی کامل به تیم ایجنت‌ها و ابزارهای حرفه‌ای، اشتراک خود را تمدید کنید.'
+        : 'تا ۳ روز آینده اعتبار اشتراک حرفه‌ای شما تمام می‌شود. همین حالا تمدید کنید تا وقفه‌ای پیش نیاید.';
+    void triggerSystemNotification(title, body);
+  }, [user, subscriptionDaysLeft, triggerSystemNotification]);
+
+  // Auto-hydrate auditResult from savedPages on return (zero re-entry needed)
+  useEffect(() => {
+    if (auditResult || savedPages.length === 0) return;
+    const primary = savedPages.find((p) => p.platform === 'instagram') || savedPages[0];
+    if (!primary) return;
+    setAuditResult({
+      connected: true,
+      platform: primary.platform,
+      handle: primary.handle,
+      snapshot: {
+        handle: primary.handle,
+        reachable: true,
+        title: primary.title || `@${primary.handle}`,
+        bioSnippet: primary.bio || '',
+        avatarUrl: primary.avatarUrl || '',
+        followers: primary.followers,
+        following: primary.following,
+        postsCount: primary.postsCount,
+        fetchNote: primary.fetchNote || 'اطلاعات پیج از حافظه حساب شما بازیابی شد.',
+      },
+      audit: {
+        inferredNiche: primary.niche,
+        bioScore: primary.bioScore ?? 75,
+        hookScore: primary.hookScore ?? 75,
+        consistencyScore: primary.consistencyScore ?? 75,
+        reachScore: primary.reachScore,
+        summary: primary.summary || '',
+        urgentFixes: primary.urgentFixes || [],
+        nextIdeas: [],
+        storySlides: [],
+      },
+    });
+  }, [auditResult, savedPages]);
+
+  const persistConnectedPage = useCallback(
+    async (
+      uid: string,
+      parsed: InstagramAuditResult,
+      niche: string,
+      manualBio: string,
+      platform: SocialPlatform,
+    ) => {
+      const userRef = doc(db, 'users', uid);
+      const handleField =
+        platform === 'eitaa'
+          ? { eitaaHandle: parsed.handle }
+          : platform === 'rubika'
+            ? { rubikaHandle: parsed.handle }
+            : platform === 'bale'
+              ? { baleHandle: parsed.handle }
+              : { instagramHandle: parsed.handle, instagramConnected: true };
+
+      const followers = Math.max(0, Math.round(parsed.snapshot.followers ?? 0));
+      const following = Math.max(0, Math.round(parsed.snapshot.following ?? 0));
+      const postsCount = Math.max(0, Math.round(parsed.snapshot.postsCount ?? 0));
+      const reachScore = Math.min(100, Math.max(0, Math.round(parsed.audit.reachScore ?? 70)));
+      const resolvedNiche = (niche || parsed.audit.inferredNiche || profile?.niche || 'عمومی').slice(0, 200);
+      const resolvedBio = (parsed.snapshot.bioSnippet || manualBio || '').slice(0, 600);
+      const nowIso = new Date().toISOString();
+
+      try {
+        await updateDoc(userRef, {
+          ...handleField,
+          niche: resolvedNiche,
+          instagramStats: {
+            followers,
+            following,
+            postsCount,
+            reachScore,
+            bio: resolvedBio.slice(0, 380),
+            lastAnalyzedAt: nowIso,
+          },
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+      }
+
+      const pageRef = doc(db, `users/${uid}/connectedPages`, platform);
+      try {
+        const existingSnap = await getDoc(pageRef);
+        const commonFields = {
+          handle: parsed.handle.slice(0, 64),
+          niche: resolvedNiche,
+          title: (parsed.snapshot.title || `@${parsed.handle}`).slice(0, 140),
+          bio: resolvedBio,
+          avatarUrl: (parsed.snapshot.avatarUrl || '').slice(0, 500),
+          followers,
+          following,
+          postsCount,
+          reachScore,
+          bioScore: Math.min(100, Math.max(0, Math.round(parsed.audit.bioScore ?? 70))),
+          hookScore: Math.min(100, Math.max(0, Math.round(parsed.audit.hookScore ?? 70))),
+          consistencyScore: Math.min(100, Math.max(0, Math.round(parsed.audit.consistencyScore ?? 70))),
+          summary: (parsed.audit.summary || '').slice(0, 2000),
+          urgentFixes: (parsed.audit.urgentFixes || []).slice(0, 6).map((x) => String(x).slice(0, 200)),
+          fetchNote: (parsed.snapshot.fetchNote || '').slice(0, 400),
+          lastAnalyzedAt: nowIso,
+          updatedAt: serverTimestamp(),
+        };
+        if (existingSnap.exists()) {
+          await updateDoc(pageRef, commonFields);
+        } else {
+          await setDoc(pageRef, {
+            id: platform,
+            userId: uid,
+            platform,
+            ...commonFields,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/connectedPages/${platform}`);
+      }
+    },
+    [profile?.niche],
+  );
+
+  // Flush any page connected before Google sign-in once user logs in or buys subscription
+  useEffect(() => {
+    if (!authReady || !user) return;
+    try {
+      const raw = window.localStorage.getItem(PENDING_PAGE_STORAGE_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as {
+        parsed: InstagramAuditResult;
+        niche: string;
+        manualBio: string;
+        platform: SocialPlatform;
+      };
+      window.localStorage.removeItem(PENDING_PAGE_STORAGE_KEY);
+      if (draft?.parsed?.handle) {
+        void persistConnectedPage(
+          user.uid,
+          draft.parsed,
+          draft.niche || '',
+          draft.manualBio || '',
+          draft.platform || 'instagram',
+        );
+      }
+    } catch {
+      // ignore invalid storage payload
+    }
+  }, [authReady, user, persistConnectedPage]);
+
   const requireSignedIn = async (): Promise<User | null> => {
     if (user) return user;
     try {
@@ -295,49 +497,102 @@ export default function App() {
     }
   };
 
-  const handleConnectInstagram = async (
+  const handleConnectPlatform = async (
     handleOrUrl: string,
     niche: string,
     manualBio: string,
+    platform: SocialPlatform = 'instagram',
   ) => {
     try {
-      const res = await fetch('/api/instagram/connect', {
+      const res = await fetch('/api/platform/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handleOrUrl, niche, manualBio }),
+        body: JSON.stringify({ handleOrUrl, niche, manualBio, platform }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(data.error || 'خطا در اتصال پیج');
+        showToast(data.error || 'خطا در اتصال پیج یا کانال');
         return;
       }
       const parsed = data as InstagramAuditResult;
       setAuditResult(parsed);
-      showToast(`پیج @${parsed.handle} متصل و آنالیز شد.`);
+      const platformLabel =
+        platform === 'eitaa'
+          ? 'ایتا'
+          : platform === 'rubika'
+            ? 'روبیکا'
+            : platform === 'bale'
+              ? 'بله'
+              : 'اینستاگرام';
 
       if (user) {
-        const userRef = doc(db, 'users', user.uid);
+        await persistConnectedPage(user.uid, parsed, niche, manualBio, platform);
+        showToast(`پیج @${parsed.handle} (${platformLabel}) ذخیره همیشگی و آنالیز شد.`);
+      } else {
         try {
-          await updateDoc(userRef, {
-            instagramHandle: parsed.handle,
-            instagramConnected: true,
-            niche: niche || parsed.audit.inferredNiche || profile?.niche || 'عمومی',
-            instagramStats: {
-              followers: parsed.snapshot.followers ?? 0,
-              following: parsed.snapshot.following ?? 0,
-              postsCount: parsed.snapshot.postsCount ?? 0,
-              reachScore: parsed.audit.reachScore ?? 70,
-              bio: (parsed.snapshot.bioSnippet || manualBio || '').slice(0, 380),
-              lastAnalyzedAt: new Date().toISOString(),
-            },
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+          window.localStorage.setItem(
+            PENDING_PAGE_STORAGE_KEY,
+            JSON.stringify({ parsed, niche, manualBio, platform }),
+          );
+        } catch {
+          // ignore
         }
+        showToast(`پیج @${parsed.handle} آنالیز شد. برای ذخیره دائمی وارد حساب گوگل شوید.`);
       }
     } catch {
       showToast('خطا در اتصال به سرور آنالیز');
+    }
+  };
+
+  const handleAddDmThread = async (payload: {
+    platform: SocialPlatform;
+    customerName: string;
+    customerHandle: string;
+    lastMessage: string;
+  }) => {
+    const activeUser = await requireSignedIn();
+    if (!activeUser) return;
+    const id = `dm_${Date.now()}`;
+    try {
+      await setDoc(doc(db, `users/${activeUser.uid}/dmThreads`, id), {
+        id,
+        userId: activeUser.uid,
+        platform: payload.platform,
+        customerName: payload.customerName.slice(0, 100),
+        customerHandle: payload.customerHandle.slice(0, 64),
+        lastMessage: payload.lastMessage.slice(0, 1200),
+        status: 'unread',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('پیام مشتری در صندوق پیگیری ذخیره شد.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${activeUser.uid}/dmThreads/${id}`);
+    }
+  };
+
+  const handleUpdateDmThread = async (
+    thread: DmThread,
+    patch: Partial<Pick<DmThread, 'aiSuggestedReply' | 'status'>>,
+  ) => {
+    if (!user) return;
+    try {
+      await updateDoc(doc(db, `users/${user.uid}/dmThreads`, thread.id), {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/dmThreads/${thread.id}`);
+    }
+  };
+
+  const handleDeleteDmThread = async (id: string) => {
+    if (!user) return;
+    try {
+      await deleteDoc(doc(db, `users/${user.uid}/dmThreads`, id));
+      showToast('پیام از صندوق حذف شد.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/dmThreads/${id}`);
     }
   };
 
@@ -557,12 +812,18 @@ export default function App() {
     const activeUser = await requireSignedIn();
     if (!activeUser) return;
     const id = `msg_${Date.now()}`;
+    const primaryHandle =
+      profile?.instagramHandle ||
+      profile?.eitaaHandle ||
+      profile?.rubikaHandle ||
+      profile?.baleHandle ||
+      '';
     try {
       await setDoc(doc(db, 'communityMessages', id), {
         id,
         senderId: activeUser.uid,
         senderName: (profile?.displayName || activeUser.displayName || 'کاربر').slice(0, 100),
-        senderHandle: (profile?.instagramHandle || '').slice(0, 64),
+        senderHandle: primaryHandle.slice(0, 64),
         recipientId: channel === 'support_dm' ? 'support' : 'club_feed',
         channel,
         text: text.slice(0, 1200),
@@ -584,13 +845,19 @@ export default function App() {
     const activeUser = await requireSignedIn();
     if (!activeUser) return;
     const id = `sub_${Date.now()}`;
+    const primaryHandle =
+      profile?.instagramHandle ||
+      profile?.eitaaHandle ||
+      profile?.rubikaHandle ||
+      profile?.baleHandle ||
+      '';
     try {
       await setDoc(doc(db, 'subscriptionRequests', id), {
         id,
         userId: activeUser.uid,
         userEmail: (profile?.email || activeUser.email || `${activeUser.uid}@instaclub.local`).slice(0, 200),
         userName: (profile?.displayName || activeUser.displayName || 'کاربر اینستا کلاب').slice(0, 100),
-        instagramHandle: (profile?.instagramHandle || '').slice(0, 64),
+        instagramHandle: primaryHandle.slice(0, 64),
         requestedPlan: payload.requestedPlan,
         amountToman: Math.max(0, Math.round(payload.amountToman)),
         trackingCode: payload.trackingCode.slice(0, 120),
@@ -608,6 +875,7 @@ export default function App() {
     targetUser: UserProfile,
     planTier: 'free' | 'pro',
     durationDays: number,
+    recordAmountToman = 0,
   ) => {
     if (!isAdmin) return;
     const expiresAt =
@@ -619,12 +887,37 @@ export default function App() {
         planTier,
         subscriptionExpiresAt: expiresAt,
         subscriptionNote:
-          planTier === 'pro' ? `تمدید ${durationDays} روزه توسط مدیریت` : 'تغییر به پلن رایگان',
+          planTier === 'pro' ? `فعال‌سازی ${durationDays} روزه توسط مدیریت` : 'تغییر به پلن رایگان',
         updatedAt: serverTimestamp(),
       });
+      if (planTier === 'pro' && recordAmountToman >= 0) {
+        const requestedPlan: SubscriptionPlanId =
+          durationDays >= 300 ? 'pro_1y' : durationDays >= 80 ? 'pro_3m' : 'pro_1m';
+        const reqId = `adm_${Date.now()}`;
+        await setDoc(doc(db, 'subscriptionRequests', reqId), {
+          id: reqId,
+          userId: targetUser.uid,
+          userEmail: (targetUser.email || `${targetUser.uid}@instaclub.local`).slice(0, 200),
+          userName: (targetUser.displayName || 'کاربر').slice(0, 100),
+          instagramHandle: (
+            targetUser.instagramHandle ||
+            targetUser.eitaaHandle ||
+            targetUser.rubikaHandle ||
+            targetUser.baleHandle ||
+            ''
+          ).slice(0, 64),
+          requestedPlan,
+          amountToman: Math.max(0, Math.round(recordAmountToman)),
+          trackingCode: `اعطای دستی مدیر (${durationDays} روز)`,
+          status: 'approved',
+          adminNote: 'ثبت مستقیم در پنل مدیریت و حسابداری',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       showToast(
         planTier === 'pro'
-          ? `اشتراک Pro برای ${targetUser.displayName} فعال شد.`
+          ? `اشتراک Pro (${durationDays} روز) برای ${targetUser.displayName} فعال و در حسابداری ثبت شد.`
           : `اشتراک ${targetUser.displayName} به رایگان تغییر کرد.`,
       );
     } catch (err) {
@@ -809,7 +1102,17 @@ export default function App() {
               >
                 {profile?.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C]" />}
                 <span>
-                  {profile?.instagramHandle ? `@${profile.instagramHandle}` : 'اشتراک و حساب'}
+                  {profile?.instagramHandle ||
+                  profile?.eitaaHandle ||
+                  profile?.rubikaHandle ||
+                  profile?.baleHandle
+                    ? `@${
+                        profile.instagramHandle ||
+                        profile.eitaaHandle ||
+                        profile.rubikaHandle ||
+                        profile.baleHandle
+                      }`
+                    : 'اشتراک و حساب'}
                 </span>
               </button>
             ) : (
@@ -843,13 +1146,33 @@ export default function App() {
           </div>
         )}
 
+        {subscriptionDaysLeft !== null && subscriptionDaysLeft <= 3 && (
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 font-bold text-amber-600 dark:text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {subscriptionDaysLeft <= 0
+                  ? 'اعتبار اشتراک حرفه‌ای Pro شما به پایان رسیده است!'
+                  : `یادآور تمدید: فقط ${subscriptionDaysLeft} روز تا پایان اشتراک Pro شما باقی مانده است.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => openClubSection('subscription')}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold cursor-pointer shrink-0"
+            >
+              تمدید سریع اشتراک
+            </button>
+          </div>
+        )}
+
         {activeTab === 'home' && (
           <HomeView
             profile={profile}
             isAdmin={isAdmin}
             scheduledStories={scheduledStories}
             auditResult={auditResult}
-            onConnectInstagram={handleConnectInstagram}
+            onConnectPlatform={handleConnectPlatform}
             onSelectEnergy={handleSelectEnergy}
             onNavigate={setActiveTab}
             onOpenClubSection={openClubSection}
@@ -857,6 +1180,23 @@ export default function App() {
               setIncomingDrafts(slides);
               setActiveTab('story');
             }}
+          />
+        )}
+
+        {activeTab === 'mypage' && (
+          <MyPageView
+            profile={profile}
+            savedPages={savedPages}
+            dmThreads={dmThreads}
+            scheduledStories={scheduledStories}
+            savedIdeas={savedIdeas}
+            metaStatus={metaStatus}
+            onRefreshPage={handleConnectPlatform}
+            onAddDmThread={handleAddDmThread}
+            onUpdateDmThread={handleUpdateDmThread}
+            onDeleteDmThread={handleDeleteDmThread}
+            onNavigate={setActiveTab}
+            onToast={showToast}
           />
         )}
 
@@ -873,6 +1213,9 @@ export default function App() {
           <AgentsHub
             niche={profile?.niche || ''}
             instagramHandle={profile?.instagramHandle || ''}
+            eitaaHandle={profile?.eitaaHandle || ''}
+            rubikaHandle={profile?.rubikaHandle || ''}
+            baleHandle={profile?.baleHandle || ''}
             savedIdeas={savedIdeas}
             autoReplyRules={autoReplyRules}
             onSaveIdea={handleSaveIdea}
@@ -940,12 +1283,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile 5-Tab Bottom Bar with Safe Area */}
+      {/* Mobile 6-Tab Bottom Bar with Safe Area */}
       <nav
         aria-label="ناوبری اصلی"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[#F6F6F9]/95 dark:bg-[#0B0D14]/95 backdrop-blur-md border-t border-black/10 dark:border-white/10"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div className="grid grid-cols-6 h-16 items-center">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -977,12 +1320,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                const isSubAlert = alertBanner.title.includes('اشتراک');
                 setAlertBanner(null);
-                setActiveTab('plan');
+                if (isSubAlert) {
+                  openClubSection('subscription');
+                } else {
+                  setActiveTab('plan');
+                }
               }}
               className="px-3 py-1.5 rounded-lg bg-[#FF3E6C] text-white text-xs font-semibold cursor-pointer"
             >
-              مشاهده صف انتشار
+              {alertBanner.title.includes('اشتراک') ? 'تمدید اشتراک' : 'مشاهده صف انتشار'}
             </button>
             <button
               type="button"

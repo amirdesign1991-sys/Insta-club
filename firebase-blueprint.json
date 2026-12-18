@@ -16,6 +16,9 @@
         "subscriptionNote": { "type": "string", "maxLength": 200 },
         "niche": { "type": "string", "maxLength": 200 },
         "instagramHandle": { "type": "string", "maxLength": 64 },
+        "eitaaHandle": { "type": "string", "maxLength": 64 },
+        "rubikaHandle": { "type": "string", "maxLength": 64 },
+        "baleHandle": { "type": "string", "maxLength": 64 },
         "instagramConnected": { "type": "boolean" },
         "metaConnected": { "type": "boolean" },
         "dailyEnergy": { "type": "integer" },
@@ -144,6 +147,53 @@
       },
       "required": ["id", "userId", "userEmail", "userName", "instagramHandle", "requestedPlan", "amountToman", "trackingCode", "status", "createdAt", "updatedAt"]
     },
+    "ConnectedPage": {
+      "title": "ConnectedPage",
+      "description": "Saved social page or channel snapshot and AI audit persisted for automatic re-entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["instagram", "eitaa", "rubika", "bale"] },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["instagram", "eitaa", "rubika", "bale"] },
+        "handle": { "type": "string", "maxLength": 64 },
+        "niche": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 140 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "followers": { "type": "integer" },
+        "following": { "type": "integer" },
+        "postsCount": { "type": "integer" },
+        "reachScore": { "type": "integer" },
+        "bioScore": { "type": "integer" },
+        "hookScore": { "type": "integer" },
+        "consistencyScore": { "type": "integer" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "urgentFixes": { "type": "array", "items": { "type": "string" } },
+        "fetchNote": { "type": "string", "maxLength": 400 },
+        "lastAnalyzedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "platform", "handle", "niche", "followers", "following", "postsCount", "reachScore", "createdAt", "updatedAt"]
+    },
+    "DmThread": {
+      "title": "DmThread",
+      "description": "Saved customer Direct Message conversation and AI sales reply tracker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["instagram", "eitaa", "rubika", "bale"] },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerHandle": { "type": "string", "maxLength": 64 },
+        "lastMessage": { "type": "string", "maxLength": 1200 },
+        "aiSuggestedReply": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["unread", "replied", "order_won"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "platform", "customerName", "lastMessage", "status", "createdAt", "updatedAt"]
+    },
     "AppConfig": {
       "title": "AppConfig",
       "description": "Global InstaClub announcement, pricing, payment instructions, and daily algorithm rule configuration.",
@@ -184,6 +234,14 @@
     "/users/{userId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/DailyTask" },
       "description": "User daily algorithm checklist tasks."
+    },
+    "/users/{userId}/connectedPages/{platformId}": {
+      "schema": { "$ref": "#/entities/ConnectedPage" },
+      "description": "User saved social page/channel profile, stats, and AI audit."
+    },
+    "/users/{userId}/dmThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/DmThread" },
+      "description": "User saved DM threads and AI sales replies."
     },
     "/communityMessages/{messageId}": {
       "schema": { "$ref": "#/entities/CommunityMessage" },

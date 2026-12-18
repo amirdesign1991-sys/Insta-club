@@ -1,4 +1,5 @@
-export type AppTab = 'home' | 'story' | 'agents' | 'plan' | 'club';
+export type AppTab = 'home' | 'mypage' | 'story' | 'agents' | 'plan' | 'club';
+export type SocialPlatform = 'instagram' | 'eitaa' | 'rubika' | 'bale';
 
 export interface InstagramStats {
   followers: number;
@@ -22,6 +23,9 @@ export interface UserProfile {
   subscriptionNote?: string;
   niche: string;
   instagramHandle: string;
+  eitaaHandle?: string;
+  rubikaHandle?: string;
+  baleHandle?: string;
   instagramConnected?: boolean;
   metaConnected?: boolean;
   dailyEnergy?: number;
@@ -126,12 +130,14 @@ export interface AppConfig {
 
 export interface InstagramAuditResult {
   connected: boolean;
+  platform?: SocialPlatform;
   handle: string;
   snapshot: {
     handle: string;
     reachable: boolean;
     title: string;
     bioSnippet: string;
+    avatarUrl?: string;
     followers: number | null;
     following: number | null;
     postsCount: number | null;
@@ -148,6 +154,84 @@ export interface InstagramAuditResult {
     nextIdeas: { title: string; hook: string; format: string }[];
     storySlides: { headline: string; body: string; cta: string }[];
   };
+}
+
+export interface ConnectedPage {
+  id: SocialPlatform;
+  userId: string;
+  platform: SocialPlatform;
+  handle: string;
+  niche: string;
+  title?: string;
+  bio?: string;
+  avatarUrl?: string;
+  followers: number;
+  following: number;
+  postsCount: number;
+  reachScore: number;
+  bioScore?: number;
+  hookScore?: number;
+  consistencyScore?: number;
+  summary?: string;
+  urgentFixes?: string[];
+  fetchNote?: string;
+  lastAnalyzedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DmThread {
+  id: string;
+  userId: string;
+  platform: SocialPlatform;
+  customerName: string;
+  customerHandle?: string;
+  lastMessage: string;
+  aiSuggestedReply?: string;
+  status: 'unread' | 'replied' | 'order_won';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LiveMetaPage {
+  connected: boolean;
+  pageName?: string;
+  igAccount?: {
+    id: string;
+    username: string;
+    name?: string;
+    biography?: string;
+    profile_picture_url?: string;
+    followers_count?: number;
+    follows_count?: number;
+    media_count?: number;
+  } | null;
+  recentMedia?: {
+    id: string;
+    caption?: string;
+    media_type?: string;
+    media_url?: string;
+    thumbnail_url?: string;
+    permalink?: string;
+    timestamp?: string;
+    like_count?: number;
+    comments_count?: number;
+  }[];
+  note?: string;
+}
+
+export interface LiveMetaConversation {
+  id: string;
+  updated_time?: string;
+  participantName: string;
+  participantId: string;
+  messages: {
+    id: string;
+    text: string;
+    fromName: string;
+    fromId: string;
+    createdTime: string;
+  }[];
 }
 
 export interface AgentCouncilResult {

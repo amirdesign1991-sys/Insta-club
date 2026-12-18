@@ -59,6 +59,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'email', 'displayName', 'role', 'status', 'banReason', 'planTier',
           'subscriptionExpiresAt', 'subscriptionNote', 'niche', 'instagramHandle',
+          'eitaaHandle', 'rubikaHandle', 'baleHandle',
           'instagramConnected', 'instagramStats', 'metaConnected', 'dailyEnergy',
           'createdAt', 'updatedAt'
         ]) &&
@@ -73,6 +74,9 @@ service cloud.firestore {
         (!('subscriptionNote' in data) || (data.subscriptionNote is string && data.subscriptionNote.size() <= 200)) &&
         data.niche is string && data.niche.size() <= 200 &&
         data.instagramHandle is string && data.instagramHandle.size() <= 64 &&
+        (!('eitaaHandle' in data) || (data.eitaaHandle is string && data.eitaaHandle.size() <= 64)) &&
+        (!('rubikaHandle' in data) || (data.rubikaHandle is string && data.rubikaHandle.size() <= 64)) &&
+        (!('baleHandle' in data) || (data.baleHandle is string && data.baleHandle.size() <= 64)) &&
         (!('instagramConnected' in data) || data.instagramConnected is bool) &&
         (!('instagramStats' in data) || isValidInstagramStats(data.instagramStats)) &&
         (!('metaConnected' in data) || data.metaConnected is bool) &&
@@ -134,6 +138,55 @@ service cloud.firestore {
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300)) &&
         data.category in ['algorithm', 'content', 'engagement'] &&
         data.completed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConnectedPage(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'platform', 'handle', 'niche', 'followers', 'following', 'postsCount', 'reachScore', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'platform', 'handle', 'niche', 'title', 'bio', 'avatarUrl',
+          'followers', 'following', 'postsCount', 'reachScore', 'bioScore', 'hookScore',
+          'consistencyScore', 'summary', 'urgentFixes', 'fetchNote', 'lastAnalyzedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id in ['instagram', 'eitaa', 'rubika', 'bale'] &&
+        data.userId == userId &&
+        data.platform == data.id &&
+        data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 64 &&
+        data.niche is string && data.niche.size() <= 200 &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 140)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 600)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        data.followers is int && data.followers >= 0 &&
+        data.following is int && data.following >= 0 &&
+        data.postsCount is int && data.postsCount >= 0 &&
+        data.reachScore is int && data.reachScore >= 0 && data.reachScore <= 100 &&
+        (!('bioScore' in data) || (data.bioScore is int && data.bioScore >= 0 && data.bioScore <= 100)) &&
+        (!('hookScore' in data) || (data.hookScore is int && data.hookScore >= 0 && data.hookScore <= 100)) &&
+        (!('consistencyScore' in data) || (data.consistencyScore is int && data.consistencyScore >= 0 && data.consistencyScore <= 100)) &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 2000)) &&
+        (!('urgentFixes' in data) || (data.urgentFixes is list && data.urgentFixes.size() <= 10 && (data.urgentFixes.size() == 0 || data.urgentFixes[0] is string))) &&
+        (!('fetchNote' in data) || (data.fetchNote is string && data.fetchNote.size() <= 400)) &&
+        (!('lastAnalyzedAt' in data) || (data.lastAnalyzedAt is string && data.lastAnalyzedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDmThread(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'platform', 'customerName', 'lastMessage', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'platform', 'customerName', 'customerHandle',
+          'lastMessage', 'aiSuggestedReply', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userId == userId &&
+        data.platform in ['instagram', 'eitaa', 'rubika', 'bale'] &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        (!('customerHandle' in data) || (data.customerHandle is string && data.customerHandle.size() <= 64)) &&
+        data.lastMessage is string && data.lastMessage.size() >= 1 && data.lastMessage.size() <= 1200 &&
+        (!('aiSuggestedReply' in data) || (data.aiSuggestedReply is string && data.aiSuggestedReply.size() <= 1200)) &&
+        data.status in ['unread', 'replied', 'order_won'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -238,8 +291,8 @@ service cloud.firestore {
             incoming().status == existing().status &&
             incoming().planTier == existing().planTier &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'niche', 'instagramHandle', 'instagramConnected',
-              'instagramStats', 'metaConnected', 'dailyEnergy', 'updatedAt'
+              'displayName', 'niche', 'instagramHandle', 'eitaaHandle', 'rubikaHandle', 'baleHandle',
+              'instagramConnected', 'instagramStats', 'metaConnected', 'dailyEnergy', 'updatedAt'
             ])
           )
         );
@@ -322,6 +375,56 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(taskId) &&
           (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
       }
+
+      match /connectedPages/{platformId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(platformId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(platformId) &&
+          isValidConnectedPage(incoming(), userId) &&
+          incoming().id == platformId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow update: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(platformId) &&
+          isValidConnectedPage(incoming(), userId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (
+            isOwner(userId) && isActiveUser(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'handle', 'niche', 'title', 'bio', 'avatarUrl', 'followers', 'following',
+              'postsCount', 'reachScore', 'bioScore', 'hookScore', 'consistencyScore',
+              'summary', 'urgentFixes', 'fetchNote', 'lastAnalyzedAt', 'updatedAt'
+            ])
+          ));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(platformId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
+
+      match /dmThreads/{threadId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(threadId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(threadId) &&
+          isValidDmThread(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+        allow update: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(threadId) &&
+          isValidDmThread(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (
+            isOwner(userId) && isActiveUser(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerHandle', 'lastMessage', 'aiSuggestedReply', 'status', 'updatedAt'
+            ])
+          ));
+        allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(threadId) &&
+          (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
+      }
     }
 
     match /subscriptionRequests/{requestId} {
@@ -329,11 +432,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isSignedIn() && isVerified() && isValidId(requestId) &&
         isValidSubscriptionRequest(incoming()) &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isActiveUser(request.auth.uid);
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().status in ['pending', 'approved'] && exists(/databases/$(database)/documents/users/$(incoming().userId))) ||
+          (incoming().userId == request.auth.uid && incoming().status == 'pending' && isActiveUser(request.auth.uid))
+        );
       allow update: if isSignedIn() && isVerified() && isValidId(requestId) &&
         isValidSubscriptionRequest(incoming()) &&
         isAdmin() &&
