@@ -6,11 +6,15 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isCapacitorBuild = process.env.CAPACITOR_BUILD === '1';
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      ...(isCapacitorBuild
+        ? []
+        : [
+            VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon-64.png',
@@ -95,6 +99,7 @@ export default defineConfig(() => {
         type: 'module',
       },
     }),
+          ]),
     {
       name: 'copy-unbundled-src-assets',
       apply: 'build',

@@ -907,8 +907,13 @@ startRatio و endRatio عددی بین 0 تا 1 هستند (مثلاً قلاب 
         error: 'فایل APK هنوز روی سرور ساخته نشده است. دستور bash scripts/build-bazaar-apk.sh را اجرا کنید.',
       });
     }
+    const stat = fs.statSync(apkPath);
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', 'attachment; filename="instaclub-bazaar.apk"');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('ETag', `"${stat.size}-${Math.floor(stat.mtimeMs)}"`);
     return res.sendFile(apkPath);
   });
 

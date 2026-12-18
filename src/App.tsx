@@ -109,6 +109,7 @@ export default function App() {
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
 
   const isAdmin = isVerifiedAdminUser(user);
+  const nativeShell = isNativeApp();
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1160,23 +1161,25 @@ export default function App() {
             <span className="text-[15px] font-black tracking-tight">اینستا کلاب</span>
           </button>
 
-          {/* Zone 2: Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-semibold">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition cursor-pointer ${
-                  activeTab === item.id
-                    ? 'border-[#FF3E6C] text-[#FF3E6C] font-bold'
-                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
+          {/* Zone 2: Desktop Navigation (hidden inside native Android app) */}
+          {!nativeShell && (
+            <nav className="hidden md:flex items-center gap-7 text-sm font-semibold">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition cursor-pointer ${
+                    activeTab === item.id
+                      ? 'border-[#FF3E6C] text-[#FF3E6C] font-bold'
+                      : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          )}
 
           {/* Zone 3: Admin Shortcut / Subscription / Account */}
           <div className="flex items-center gap-2 shrink-0">
@@ -1226,7 +1229,11 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 pb-24 md:pb-10 space-y-4">
+      <main
+        className={`flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-4 ${
+          nativeShell ? 'pb-24' : 'pb-24 md:pb-10'
+        }`}
+      >
         {appConfig?.announcement && !announcementDismissed && (
           <div className="rounded-2xl border border-[#7B42F6]/30 bg-[#7B42F6]/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 font-medium">
@@ -1428,7 +1435,9 @@ export default function App() {
       {/* Mobile 6-Tab Native Command Dock with Safe Area */}
       <nav
         aria-label="ناوبری اصلی"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[#F4F5F8]/90 dark:bg-[#07080D]/92 backdrop-blur-xl border-t border-black/[0.06] dark:border-white/[0.08]"
+        className={`${
+          nativeShell ? 'block' : 'md:hidden'
+        } fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[#F4F5F8]/92 dark:bg-[#07080D]/95 backdrop-blur-xl border-t border-black/[0.06] dark:border-white/[0.08]`}
       >
         <div className="grid grid-cols-6 h-16 items-stretch">
           {NAV_ITEMS.map((item) => {

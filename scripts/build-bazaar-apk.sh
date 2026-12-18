@@ -71,8 +71,15 @@ echo "Release Keystore SHA-256: $SHA256_FP"
 
 echo "=== [4/6] Bundling React/Vite app inside standalone Android APK ==="
 cd "$ROOT_DIR"
+echo "Current git commit: $(git log -1 --oneline 2>/dev/null || echo unknown)"
+if [ ! -f "$ROOT_DIR/src/components/VideoStudio.tsx" ]; then
+  echo "ERROR: src/components/VideoStudio.tsx not found!"
+  echo "Make sure latest changes from AI Studio are pushed to GitHub and pulled on this server."
+  exit 1
+fi
 npm install --legacy-peer-deps
-npm run build
+rm -rf "$ROOT_DIR/dist" "$ANDROID_DIR/app/src/main/assets/public"
+CAPACITOR_BUILD=1 npm run build
 npx cap sync android
 
 echo "=== [5/6] Compiling signed native Android APK & AAB (API 35) ==="
@@ -92,6 +99,10 @@ mkdir -p "$OUT_DIR"
 cp "$ANDROID_DIR/app/build/outputs/apk/release/app-release.apk" "$OUT_DIR/instaclub-bazaar.apk"
 cp "$ANDROID_DIR/app/build/outputs/bundle/release/app-release.aab" "$OUT_DIR/instaclub-bazaar.aab"
 
+# Rebuild web dist with PWA support for the live site
+cd "$ROOT_DIR"
+npm run build
+
 APKSIGNER_BIN="$SDK_DIR/build-tools/35.0.0/apksigner"
 if [ -x "$APKSIGNER_BIN" ]; then
   "$APKSIGNER_BIN" verify --print-certs "$OUT_DIR/instaclub-bazaar.apk"
@@ -100,10 +111,10 @@ ls -lh "$OUT_DIR/instaclub-bazaar.apk" "$OUT_DIR/instaclub-bazaar.aab"
 
 echo ""
 echo "=========================================================="
-echo "Native Standalone Android Build Complete!"
+echo "Native Standalone Android Build Complete! (v${APP_VERSION_NAME} / code ${APP_VERSION_CODE})"
 echo "  APK (Install on Phone & Bazaar): $OUT_DIR/instaclub-bazaar.apk"
 echo "  AAB (Cafe Bazaar Bundle):        $OUT_DIR/instaclub-bazaar.aab"
-echo "  Direct Phone Download URL:       https://insta.dokanoapp.ir/downloads/instaclub-bazaar.apk"
+echo "  Direct Phone Download URL:       https://insta.dokanoapp.ir/downloads/instaclub-bazaar.apk?v=${APP_VERSION_NAME}"
 echo "  Keystore Backup (KEEP SAFE!):    $KEYSTORE_PATH"
 echo "  SHA-256 Fingerprint:             $SHA256_FP"
 echo "=========================================================="
