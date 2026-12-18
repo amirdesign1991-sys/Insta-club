@@ -12,6 +12,8 @@
         "status": { "type": "string", "enum": ["active", "banned"] },
         "banReason": { "type": "string", "maxLength": 300 },
         "planTier": { "type": "string", "enum": ["free", "pro"] },
+        "subscriptionExpiresAt": { "type": "string", "maxLength": 64 },
+        "subscriptionNote": { "type": "string", "maxLength": 200 },
         "niche": { "type": "string", "maxLength": 200 },
         "instagramHandle": { "type": "string", "maxLength": 64 },
         "instagramConnected": { "type": "boolean" },
@@ -122,14 +124,41 @@
       },
       "required": ["id", "senderId", "senderName", "senderHandle", "recipientId", "channel", "text", "flagged", "status", "createdAt"]
     },
-    "AppConfig": {
-      "title": "AppConfig",
-      "description": "Global InstaClub announcement and daily algorithm rule configuration.",
+    "SubscriptionRequest": {
+      "title": "SubscriptionRequest",
+      "description": "User upgrade request to Pro plan with payment tracking code reviewed by admin.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128 },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "instagramHandle": { "type": "string", "maxLength": 64 },
+        "requestedPlan": { "type": "string", "enum": ["pro_1m", "pro_3m", "pro_1y"] },
+        "amountToman": { "type": "integer" },
+        "trackingCode": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userEmail", "userName", "instagramHandle", "requestedPlan", "amountToman", "trackingCode", "status", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global InstaClub announcement, pricing, payment instructions, and daily algorithm rule configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "dailyAlgorithmTip": { "type": "string", "maxLength": 1000 },
         "announcement": { "type": "string", "maxLength": 400 },
+        "proMonthlyPrice": { "type": "integer" },
+        "proQuarterlyPrice": { "type": "integer" },
+        "proYearlyPrice": { "type": "integer" },
+        "paymentCardNumber": { "type": "string", "maxLength": 64 },
+        "paymentCardOwner": { "type": "string", "maxLength": 120 },
+        "paymentLink": { "type": "string", "maxLength": 300 },
+        "supportContact": { "type": "string", "maxLength": 120 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "dailyAlgorithmTip", "updatedAt"]
@@ -160,9 +189,13 @@
       "schema": { "$ref": "#/entities/CommunityMessage" },
       "description": "Internal Persian creator messages monitored by admin for anti-fraud moderation."
     },
+    "/subscriptionRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/SubscriptionRequest" },
+      "description": "Subscription upgrade payment requests submitted by users and reviewed by admins."
+    },
     "/appConfig/{docId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Global InstaClub configuration and daily algorithm updates."
+      "description": "Global InstaClub configuration, subscription pricing, payment details, and daily algorithm updates."
     }
   }
 }

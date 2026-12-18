@@ -56,7 +56,12 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'planTier', 'niche', 'instagramHandle', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'banReason', 'planTier', 'niche', 'instagramHandle', 'instagramConnected', 'instagramStats', 'metaConnected', 'dailyEnergy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'status', 'banReason', 'planTier',
+          'subscriptionExpiresAt', 'subscriptionNote', 'niche', 'instagramHandle',
+          'instagramConnected', 'instagramStats', 'metaConnected', 'dailyEnergy',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
@@ -64,6 +69,8 @@ service cloud.firestore {
         data.status in ['active', 'banned'] &&
         (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300)) &&
         data.planTier in ['free', 'pro'] &&
+        (!('subscriptionExpiresAt' in data) || (data.subscriptionExpiresAt is string && data.subscriptionExpiresAt.size() <= 64)) &&
+        (!('subscriptionNote' in data) || (data.subscriptionNote is string && data.subscriptionNote.size() <= 200)) &&
         data.niche is string && data.niche.size() <= 200 &&
         data.instagramHandle is string && data.instagramHandle.size() <= 64 &&
         (!('instagramConnected' in data) || data.instagramConnected is bool) &&
@@ -147,6 +154,43 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSubscriptionRequest(data) {
+      return data.keys().hasAll(['id', 'userId', 'userEmail', 'userName', 'instagramHandle', 'requestedPlan', 'amountToman', 'trackingCode', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'userEmail', 'userName', 'instagramHandle', 'requestedPlan', 'amountToman', 'trackingCode', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() <= 200 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.instagramHandle is string && data.instagramHandle.size() <= 64 &&
+        data.requestedPlan in ['pro_1m', 'pro_3m', 'pro_1y'] &&
+        data.amountToman is int && data.amountToman >= 0 &&
+        data.trackingCode is string && data.trackingCode.size() >= 2 && data.trackingCode.size() <= 120 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['id', 'dailyAlgorithmTip', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'dailyAlgorithmTip', 'announcement', 'proMonthlyPrice', 'proQuarterlyPrice',
+          'proYearlyPrice', 'paymentCardNumber', 'paymentCardOwner', 'paymentLink',
+          'supportContact', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.dailyAlgorithmTip is string && data.dailyAlgorithmTip.size() <= 1000 &&
+        (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 400)) &&
+        (!('proMonthlyPrice' in data) || (data.proMonthlyPrice is int && data.proMonthlyPrice >= 0)) &&
+        (!('proQuarterlyPrice' in data) || (data.proQuarterlyPrice is int && data.proQuarterlyPrice >= 0)) &&
+        (!('proYearlyPrice' in data) || (data.proYearlyPrice is int && data.proYearlyPrice >= 0)) &&
+        (!('paymentCardNumber' in data) || (data.paymentCardNumber is string && data.paymentCardNumber.size() <= 64)) &&
+        (!('paymentCardOwner' in data) || (data.paymentCardOwner is string && data.paymentCardOwner.size() <= 120)) &&
+        (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 300)) &&
+        (!('supportContact' in data) || (data.supportContact is string && data.supportContact.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if true;
     }
@@ -159,7 +203,16 @@ service cloud.firestore {
     match /appConfig/{docId} {
       allow get: if isSignedIn() && isValidId(docId);
       allow list: if isSignedIn();
-      allow create, update, delete: if isAdmin();
+      allow create: if isSignedIn() && isVerified() && isValidId(docId) &&
+        isValidAppConfig(incoming()) &&
+        isAdmin() &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerified() && isValidId(docId) &&
+        isValidAppConfig(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(docId);
     }
 
     match /users/{userId} {
@@ -269,6 +322,28 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isValidId(taskId) &&
           (isAdmin() || (isOwner(userId) && isActiveUser(userId)));
       }
+    }
+
+    match /subscriptionRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isVerified() && isValidId(requestId) &&
+        isValidSubscriptionRequest(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isActiveUser(request.auth.uid);
+      allow update: if isSignedIn() && isVerified() && isValidId(requestId) &&
+        isValidSubscriptionRequest(incoming()) &&
+        isAdmin() &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(requestId);
     }
 
     match /communityMessages/{messageId} {

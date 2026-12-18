@@ -18,6 +18,8 @@ export interface UserProfile {
   status: 'active' | 'banned';
   banReason?: string;
   planTier: 'free' | 'pro';
+  subscriptionExpiresAt?: string;
+  subscriptionNote?: string;
   niche: string;
   instagramHandle: string;
   instagramConnected?: boolean;
@@ -89,6 +91,37 @@ export interface CommunityMessage {
   flagReason?: string;
   status: 'active' | 'removed';
   createdAt?: unknown;
+}
+
+export type SubscriptionPlanId = 'pro_1m' | 'pro_3m' | 'pro_1y';
+
+export interface SubscriptionRequest {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  instagramHandle: string;
+  requestedPlan: SubscriptionPlanId;
+  amountToman: number;
+  trackingCode: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AppConfig {
+  id: string;
+  dailyAlgorithmTip: string;
+  announcement?: string;
+  proMonthlyPrice?: number;
+  proQuarterlyPrice?: number;
+  proYearlyPrice?: number;
+  paymentCardNumber?: string;
+  paymentCardOwner?: string;
+  paymentLink?: string;
+  supportContact?: string;
+  updatedAt?: unknown;
 }
 
 export interface InstagramAuditResult {

@@ -17,13 +17,16 @@ import {
 import {
   Bot,
   CalendarCheck2,
+  Crown,
   Home,
+  Megaphone,
   Palette,
   ShieldAlert,
+  ShieldCheck,
   UserCircle2,
 } from 'lucide-react';
 import { AgentsHub } from './components/AgentsHub';
-import { ClubAndAdmin } from './components/ClubAndAdmin';
+import { ClubAndAdmin, type ClubSectionTab } from './components/ClubAndAdmin';
 import { HomeView } from './components/HomeView';
 import { PlanAndSchedule } from './components/PlanAndSchedule';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
@@ -40,6 +43,7 @@ import {
   signOutAccount,
 } from './lib/firebase';
 import type {
+  AppConfig,
   AppTab,
   AutoReplyRule,
   CommunityMessage,
@@ -49,6 +53,8 @@ import type {
   SavedIdea,
   ScheduledStory,
   StorySlideDraft,
+  SubscriptionPlanId,
+  SubscriptionRequest,
   UserProfile,
 } from './types';
 
@@ -57,11 +63,12 @@ const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ classN
   { id: 'story', label: 'طراحی استوری', icon: Palette },
   { id: 'agents', label: 'تیم ایجنت‌ها', icon: Bot },
   { id: 'plan', label: 'برنامه', icon: CalendarCheck2 },
-  { id: 'club', label: 'کلاب و پروفایل', icon: UserCircle2 },
+  { id: 'club', label: 'کلاب و اشتراک', icon: UserCircle2 },
 ];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [clubSection, setClubSection] = useState<ClubSectionTab>('subscription');
   const [isDark, setIsDark] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -71,17 +78,25 @@ export default function App() {
   const [autoReplyRules, setAutoReplyRules] = useState<AutoReplyRule[]>([]);
   const [tasks, setTasks] = useState<DailyTask[]>([]);
   const [messages, setMessages] = useState<CommunityMessage[]>([]);
+  const [subscriptionRequests, setSubscriptionRequests] = useState<SubscriptionRequest[]>([]);
+  const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [metaStatus, setMetaStatus] = useState<MetaStatus | null>(null);
   const [auditResult, setAuditResult] = useState<InstagramAuditResult | null>(null);
   const [incomingDrafts, setIncomingDrafts] = useState<StorySlideDraft[]>([]);
   const [toastMsg, setToastMsg] = useState('');
   const [alertBanner, setAlertBanner] = useState<{ title: string; body: string } | null>(null);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
 
   const isAdmin = isVerifiedAdminUser(user);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
+  }, []);
+
+  const openClubSection = useCallback((section: ClubSectionTab) => {
+    setClubSection(section);
+    setActiveTab('club');
   }, []);
 
   useEffect(() => {
@@ -122,6 +137,8 @@ export default function App() {
         setAutoReplyRules([]);
         setTasks([]);
         setMessages([]);
+        setSubscriptionRequests([]);
+        setAppConfig(null);
         setAdminUsers([]);
       }
       setAuthReady(true);
@@ -129,7 +146,7 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Sync user's private collections when authenticated
+  // Sync user's private collections + global appConfig when authenticated
   useEffect(() => {
     if (!authReady || !user) return;
     const uid = user.uid;
@@ -140,6 +157,14 @@ export default function App() {
         if (snap.exists()) setProfile(snap.data() as UserProfile);
       },
       (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`),
+    );
+
+    const unsubAppConfig = onSnapshot(
+      doc(db, 'appConfig', 'main'),
+      (snap) => {
+        if (snap.exists()) setAppConfig(snap.data() as AppConfig);
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, 'appConfig/main'),
     );
 
     const unsubStories = onSnapshot(
@@ -168,6 +193,7 @@ export default function App() {
 
     return () => {
       unsubProfile();
+      unsubAppConfig();
       unsubStories();
       unsubIdeas();
       unsubRules();
@@ -175,7 +201,7 @@ export default function App() {
     };
   }, [authReady, user]);
 
-  // Community & Admin listeners
+  // Community, Subscription Requests & Admin listeners
   useEffect(() => {
     if (!authReady || !user) return;
 
@@ -190,9 +216,15 @@ export default function App() {
         (snap) => setAdminUsers(snap.docs.map((d) => d.data() as UserProfile)),
         (err) => handleFirestoreError(err, OperationType.LIST, 'users'),
       );
+      const unsubAllSubReqs = onSnapshot(
+        query(collection(db, 'subscriptionRequests'), orderBy('createdAt', 'desc'), limit(80)),
+        (snap) => setSubscriptionRequests(snap.docs.map((d) => d.data() as SubscriptionRequest)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'subscriptionRequests'),
+      );
       return () => {
         unsubAllMessages();
         unsubAllUsers();
+        unsubAllSubReqs();
       };
     }
 
@@ -229,9 +261,20 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'communityMessages'),
     );
 
+    const unsubMySubReqs = onSnapshot(
+      query(
+        collection(db, 'subscriptionRequests'),
+        where('userId', '==', user.uid),
+        limit(20),
+      ),
+      (snap) => setSubscriptionRequests(snap.docs.map((d) => d.data() as SubscriptionRequest)),
+      (err) => handleFirestoreError(err, OperationType.LIST, 'subscriptionRequests'),
+    );
+
     return () => {
       unsubCollab();
       unsubMine();
+      unsubMySubReqs();
     };
   }, [authReady, isAdmin, user]);
 
@@ -533,6 +576,122 @@ export default function App() {
     }
   };
 
+  const handleSubmitSubscriptionRequest = async (payload: {
+    requestedPlan: SubscriptionPlanId;
+    amountToman: number;
+    trackingCode: string;
+  }) => {
+    const activeUser = await requireSignedIn();
+    if (!activeUser) return;
+    const id = `sub_${Date.now()}`;
+    try {
+      await setDoc(doc(db, 'subscriptionRequests', id), {
+        id,
+        userId: activeUser.uid,
+        userEmail: (profile?.email || activeUser.email || `${activeUser.uid}@instaclub.local`).slice(0, 200),
+        userName: (profile?.displayName || activeUser.displayName || 'کاربر اینستا کلاب').slice(0, 100),
+        instagramHandle: (profile?.instagramHandle || '').slice(0, 64),
+        requestedPlan: payload.requestedPlan,
+        amountToman: Math.max(0, Math.round(payload.amountToman)),
+        trackingCode: payload.trackingCode.slice(0, 120),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('درخواست اشتراک ثبت شد و برای تایید مدیریت ارسال گردید.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `subscriptionRequests/${id}`);
+    }
+  };
+
+  const handleAdminSetUserPlan = async (
+    targetUser: UserProfile,
+    planTier: 'free' | 'pro',
+    durationDays: number,
+  ) => {
+    if (!isAdmin) return;
+    const expiresAt =
+      planTier === 'pro'
+        ? new Date(Date.now() + Math.max(1, durationDays) * 86_400_000).toISOString()
+        : '';
+    try {
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        planTier,
+        subscriptionExpiresAt: expiresAt,
+        subscriptionNote:
+          planTier === 'pro' ? `تمدید ${durationDays} روزه توسط مدیریت` : 'تغییر به پلن رایگان',
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        planTier === 'pro'
+          ? `اشتراک Pro برای ${targetUser.displayName} فعال شد.`
+          : `اشتراک ${targetUser.displayName} به رایگان تغییر کرد.`,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+    }
+  };
+
+  const handleAdminReviewSubscription = async (
+    req: SubscriptionRequest,
+    approve: boolean,
+    adminNote: string,
+  ) => {
+    if (!isAdmin) return;
+    const days = req.requestedPlan === 'pro_1y' ? 365 : req.requestedPlan === 'pro_3m' ? 90 : 30;
+    try {
+      await updateDoc(doc(db, 'subscriptionRequests', req.id), {
+        status: approve ? 'approved' : 'rejected',
+        adminNote: adminNote.slice(0, 300),
+        updatedAt: serverTimestamp(),
+      });
+      if (approve) {
+        const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
+        await updateDoc(doc(db, 'users', req.userId), {
+          planTier: 'pro',
+          subscriptionExpiresAt: expiresAt,
+          subscriptionNote: `تایید فیش (${req.trackingCode})`.slice(0, 200),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(approve ? 'درخواست تایید و اشتراک Pro فعال شد.' : 'درخواست اشتراک رد شد.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `subscriptionRequests/${req.id}`);
+    }
+  };
+
+  const handleAdminSaveAppConfig = async (nextConfig: {
+    dailyAlgorithmTip: string;
+    announcement: string;
+    proMonthlyPrice: number;
+    proQuarterlyPrice: number;
+    proYearlyPrice: number;
+    paymentCardNumber: string;
+    paymentCardOwner: string;
+    paymentLink: string;
+    supportContact: string;
+  }) => {
+    if (!isAdmin) return;
+    try {
+      await setDoc(doc(db, 'appConfig', 'main'), {
+        id: 'main',
+        dailyAlgorithmTip: nextConfig.dailyAlgorithmTip.slice(0, 1000),
+        announcement: nextConfig.announcement.slice(0, 400),
+        proMonthlyPrice: Math.max(0, Math.round(nextConfig.proMonthlyPrice)),
+        proQuarterlyPrice: Math.max(0, Math.round(nextConfig.proQuarterlyPrice)),
+        proYearlyPrice: Math.max(0, Math.round(nextConfig.proYearlyPrice)),
+        paymentCardNumber: nextConfig.paymentCardNumber.slice(0, 64),
+        paymentCardOwner: nextConfig.paymentCardOwner.slice(0, 120),
+        paymentLink: nextConfig.paymentLink.slice(0, 300),
+        supportContact: nextConfig.supportContact.slice(0, 120),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('تنظیمات سایت و اشتراک با موفقیت ذخیره شد.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'appConfig/main');
+    }
+  };
+
   const handleAdminToggleBan = async (targetUser: UserProfile, ban: boolean, reason: string) => {
     if (!isAdmin) return;
     try {
@@ -596,12 +755,12 @@ export default function App() {
     <div dir="rtl" className="min-h-dvh flex flex-col bg-[#F6F6F9] dark:bg-[#0B0D14] text-[#11131C] dark:text-[#F4F5F8]">
       {/* Safe-area Top Bar (3-zone contract) */}
       <header className="sticky top-0 z-40 pt-safe bg-[#F6F6F9]/90 dark:bg-[#0B0D14]/90 backdrop-blur-md border-b border-black/10 dark:border-white/10">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           {/* Zone 1: Brand */}
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <img
               src="/src/assets/images/instaclub_logo_mark_1797524857565.jpg"
@@ -629,16 +788,29 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Primary Action (PWA Install or Account) */}
+          {/* Zone 3: Admin Shortcut / Subscription / Account */}
           <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openClubSection('admin')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>مدیریت</span>
+              </button>
+            )}
             <PWAInstallButton />
             {user ? (
               <button
                 type="button"
-                onClick={() => setActiveTab('club')}
-                className="px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => openClubSection('subscription')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {profile?.instagramHandle ? `@${profile.instagramHandle}` : profile?.displayName || 'حساب من'}
+                {profile?.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C]" />}
+                <span>
+                  {profile?.instagramHandle ? `@${profile.instagramHandle}` : 'اشتراک و حساب'}
+                </span>
               </button>
             ) : (
               <button
@@ -654,15 +826,33 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 pb-24 md:pb-10">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 pb-24 md:pb-10 space-y-4">
+        {appConfig?.announcement && !announcementDismissed && (
+          <div className="rounded-2xl border border-[#7B42F6]/30 bg-[#7B42F6]/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 font-medium">
+              <Megaphone className="w-4 h-4 text-[#7B42F6] shrink-0" />
+              <span>{appConfig.announcement}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAnnouncementDismissed(true)}
+              className="text-slate-500 hover:text-slate-900 dark:hover:text-white shrink-0 cursor-pointer"
+            >
+              بستن
+            </button>
+          </div>
+        )}
+
         {activeTab === 'home' && (
           <HomeView
             profile={profile}
+            isAdmin={isAdmin}
             scheduledStories={scheduledStories}
             auditResult={auditResult}
             onConnectInstagram={handleConnectInstagram}
             onSelectEnergy={handleSelectEnergy}
             onNavigate={setActiveTab}
+            onOpenClubSection={openClubSection}
             onSendSlidesToStoryStudio={(slides) => {
               setIncomingDrafts(slides);
               setActiveTab('story');
@@ -727,11 +917,18 @@ export default function App() {
             profile={profile}
             isAdmin={isAdmin}
             isDark={isDark}
+            initialSection={clubSection}
             onToggleTheme={() => setIsDark((v) => !v)}
             metaStatus={metaStatus}
+            appConfig={appConfig}
             messages={messages}
+            subscriptionRequests={subscriptionRequests}
             adminUsers={adminUsers}
             onSendMessage={handleSendMessage}
+            onSubmitSubscriptionRequest={handleSubmitSubscriptionRequest}
+            onAdminReviewSubscription={handleAdminReviewSubscription}
+            onAdminSetUserPlan={handleAdminSetUserPlan}
+            onAdminSaveAppConfig={handleAdminSaveAppConfig}
             onAdminToggleBan={handleAdminToggleBan}
             onAdminFlagMessage={handleAdminFlagMessage}
             onSignOut={signOutAccount}
@@ -809,3 +1006,4 @@ export default function App() {
     </div>
   );
 }
+

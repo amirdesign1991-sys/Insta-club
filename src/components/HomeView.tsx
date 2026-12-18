@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   Clock,
+  Crown,
   Instagram,
   Link2,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Wand2,
@@ -15,6 +17,7 @@ import type {
   StorySlideDraft,
   UserProfile,
 } from '../types';
+import type { ClubSectionTab } from './ClubAndAdmin';
 
 const ENERGY_LEVELS = [
   { level: 5, label: 'پرانرژی', hint: 'امروز بهترین زمان ضبط یک ریلز وایرال و ۳ استوری تعاملی است.', color: 'border-emerald-500 text-emerald-500 bg-emerald-500/10' },
@@ -26,21 +29,25 @@ const ENERGY_LEVELS = [
 
 interface HomeViewProps {
   profile: UserProfile | null;
+  isAdmin: boolean;
   scheduledStories: ScheduledStory[];
   auditResult: InstagramAuditResult | null;
   onConnectInstagram: (handleOrUrl: string, niche: string, manualBio: string) => Promise<void>;
   onSelectEnergy: (level: number) => Promise<void>;
   onNavigate: (tab: AppTab) => void;
+  onOpenClubSection: (section: ClubSectionTab) => void;
   onSendSlidesToStoryStudio: (slides: StorySlideDraft[]) => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
   profile,
+  isAdmin,
   scheduledStories,
   auditResult,
   onConnectInstagram,
   onSelectEnergy,
   onNavigate,
+  onOpenClubSection,
   onSendSlidesToStoryStudio,
 }) => {
   const [handleInput, setHandleInput] = useState(profile?.instagramHandle || '');
@@ -106,6 +113,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Sparkles className="w-4 h-4" />
                 جلسه تیم ۶ ایجنت
               </button>
+              <button
+                type="button"
+                onClick={() => onOpenClubSection('subscription')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm text-white text-xs font-bold hover:bg-white/15 transition cursor-pointer"
+              >
+                <Crown className="w-4 h-4 text-amber-400" />
+                {profile?.planTier === 'pro' ? 'اشتراک Pro فعال' : 'خرید اشتراک حرفه‌ای'}
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => onOpenClubSection('admin')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold hover:opacity-90 transition cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  پنل مدیریت
+                </button>
+              )}
             </div>
           </div>
 
@@ -143,6 +168,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="text-xs font-bold">امتیاز رشد پیج</div>
               <div className="text-[11px] text-slate-400 truncate">
                 {profile?.instagramHandle ? `@${profile.instagramHandle}` : 'پیج متصل نشده'}
+              </div>
+              <div className="text-[11px] font-semibold text-amber-400">
+                {profile?.planTier === 'pro' ? 'اشتراک Pro' : 'پلن رایگان'}
               </div>
               {nextStory && (
                 <div className="text-[11px] text-[#FF3E6C] flex items-center gap-1 tabular-nums">
