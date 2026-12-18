@@ -22,12 +22,15 @@ android {
         }
     }
     signingConfigs {
-        if (bazaarKeystorePath && bazaarKeystorePass) {
-            release {
+        release {
+            if (bazaarKeystorePath && bazaarKeystorePass) {
                 storeFile file(bazaarKeystorePath)
                 storePassword bazaarKeystorePass
                 keyAlias bazaarKeyAlias
                 keyPassword bazaarKeyPass
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }

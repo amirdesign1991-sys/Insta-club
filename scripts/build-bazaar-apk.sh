@@ -86,10 +86,16 @@ cd "$ANDROID_DIR"
 chmod +x ./gradlew
 ./gradlew --no-daemon assembleRelease bundleRelease
 
-echo "=== [6/6] Exporting Cafe Bazaar APK & AAB ==="
+echo "=== [6/6] Exporting & verifying Cafe Bazaar APK & AAB ==="
 mkdir -p "$OUT_DIR"
 cp "$ANDROID_DIR/app/build/outputs/apk/release/app-release.apk" "$OUT_DIR/instaclub-bazaar.apk"
 cp "$ANDROID_DIR/app/build/outputs/bundle/release/app-release.aab" "$OUT_DIR/instaclub-bazaar.aab"
+
+APKSIGNER_BIN="$SDK_DIR/build-tools/35.0.0/apksigner"
+if [ -x "$APKSIGNER_BIN" ]; then
+  "$APKSIGNER_BIN" verify --print-certs "$OUT_DIR/instaclub-bazaar.apk"
+fi
+ls -lh "$OUT_DIR/instaclub-bazaar.apk" "$OUT_DIR/instaclub-bazaar.aab"
 
 echo ""
 echo "=========================================================="
