@@ -163,7 +163,11 @@ export async function signInWithGoogle(): Promise<User | null> {
 }
 
 export async function startGoogleRedirectForMobileBridge(): Promise<void> {
-  await setPersistence(auth, browserLocalPersistence);
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // continue with default persistence if browser storage is restricted
+  }
   await signInWithRedirect(auth, googleProvider);
 }
 
@@ -179,7 +183,11 @@ export async function resolveMobileBridgeRedirect(): Promise<string | null> {
 }
 
 export async function triggerGooglePopupForMobileBridge(): Promise<string> {
-  await setPersistence(auth, browserLocalPersistence);
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // continue with default persistence
+  }
   const res = await signInWithPopup(auth, googleProvider);
   const oauthCred = GoogleAuthProvider.credentialFromResult(res);
   const params = new URLSearchParams();

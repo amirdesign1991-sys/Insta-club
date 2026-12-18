@@ -1104,20 +1104,21 @@ export default function App() {
   };
 
   if (isMobileAuthBridge) {
+    const formatAuthErr = (err: unknown): string => {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (code === 'auth/unauthorized-domain') {
+        return 'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.';
+      }
+      return `ورود ناموفق بود${code ? ` (${code})` : ''}${msg ? `: ${msg}` : ''}`;
+    };
     const startMobileBridgeRedirect = async () => {
       setMobileBridgeBusy(true);
       setMobileBridgeError('');
       try {
         await startGoogleRedirectForMobileBridge();
       } catch (err) {
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/unauthorized-domain') {
-          setMobileBridgeError(
-            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
-          );
-        } else {
-          setMobileBridgeError('ورود با گوگل تکمیل نشد. گزینه روش جایگزین را امتحان کنید.');
-        }
+        setMobileBridgeError(formatAuthErr(err));
         setMobileBridgeBusy(false);
       }
     };
@@ -1129,14 +1130,7 @@ export default function App() {
         setMobileDeepLinkUrl(deepLinkUrl);
         window.location.href = deepLinkUrl;
       } catch (err) {
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/unauthorized-domain') {
-          setMobileBridgeError(
-            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
-          );
-        } else {
-          setMobileBridgeError('پنجره ورود گوگل در این مرورگر مسدود شد. روی دکمه اصلی بالا بزنید.');
-        }
+        setMobileBridgeError(formatAuthErr(err));
       } finally {
         setMobileBridgeBusy(false);
       }
@@ -1171,7 +1165,12 @@ export default function App() {
                 برای تایید حساب گوگل و بازگشت خودکار به اپلیکیشن نصبی، دکمه زیر را لمس کنید.
               </p>
               {mobileBridgeError && (
-                <p className="text-xs text-rose-400 leading-relaxed">{mobileBridgeError}</p>
+                <p
+                  dir="ltr"
+                  className="text-[11px] text-rose-400 leading-relaxed break-words rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5"
+                >
+                  {mobileBridgeError}
+                </p>
               )}
               <button
                 type="button"
