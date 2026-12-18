@@ -15,6 +15,7 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type {
   AppTab,
   ConnectedPage,
@@ -136,8 +137,8 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
     setLoadingLiveMeta(true);
     try {
       const [pageRes, dmsRes] = await Promise.all([
-        fetch('/api/meta/page'),
-        fetch('/api/meta/dms'),
+        fetch(apiUrl('/api/meta/page')),
+        fetch(apiUrl('/api/meta/dms')),
       ]);
       if (pageRes.ok) {
         const pJson = (await pageRes.json()) as LiveMetaPage;
@@ -248,7 +249,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
   const handleGenerateReplyForThread = async (thread: DmThread) => {
     setGeneratingId(thread.id);
     try {
-      const res = await fetch('/api/agents/create', {
+      const res = await fetch(apiUrl('/api/agents/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -277,7 +278,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
     if (!liveReplyText.trim() || !conv.participantId) return;
     setSendingLiveReply(true);
     try {
-      const res = await fetch('/api/meta/dms/reply', {
+      const res = await fetch(apiUrl('/api/meta/dms/reply'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -302,7 +303,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
     if (!latestMsg) return;
     setSendingLiveReply(true);
     try {
-      const res = await fetch('/api/agents/create', {
+      const res = await fetch(apiUrl('/api/agents/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -671,7 +672,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
               <div className="flex flex-wrap gap-2">
                 {metaStatus?.configured && (
                   <a
-                    href="/api/meta/oauth/start"
+                    href={apiUrl('/api/meta/oauth/start')}
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-xs font-bold"
                   >
                     اتصال زنده دایرکت متا

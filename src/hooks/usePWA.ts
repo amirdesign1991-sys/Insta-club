@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { isNativeApp } from '../lib/api';
 import type { ScheduledStory } from '../types';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -8,17 +10,18 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(() => isNativeApp());
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
     const isStandalone =
+      isNativeApp() ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
 
     const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
+    setIsIOS(!isNativeApp() && /iphone|ipad|ipod/.test(ua));
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -86,7 +89,27 @@ export function useStoryNotifications(
   );
   const notifiedKeysRef = useRef<Set<string>>(new Set());
 
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    LocalNotifications.checkPermissions()
+      .then((res) => {
+        if (res.display === 'granted') setPermission('granted');
+        else if (res.display === 'denied') setPermission('denied');
+      })
+      .catch(() => {});
+  }, []);
+
   const requestPermission = useCallback(async () => {
+    if (isNativeApp()) {
+      try {
+        const res = await LocalNotifications.requestPermissions();
+        const mapped: NotificationPermission = res.display === 'granted' ? 'granted' : 'denied';
+        setPermission(mapped);
+        return mapped;
+      } catch {
+        return 'denied' as NotificationPermission;
+      }
+    }
     if (typeof Notification === 'undefined') {
       return 'denied' as NotificationPermission;
     }
@@ -98,6 +121,27 @@ export function useStoryNotifications(
   const triggerSystemNotification = useCallback(
     async (title: string, body: string) => {
       onNotifyBanner(title, body);
+      if (isNativeApp()) {
+        try {
+          const check = await LocalNotifications.checkPermissions();
+          if (check.display !== 'granted') {
+            await LocalNotifications.requestPermissions();
+          }
+          await LocalNotifications.schedule({
+            notifications: [
+              {
+                id: Math.floor(Date.now() % 2_000_000_000),
+                title,
+                body,
+                schedule: { at: new Date(Date.now() + 800) },
+              },
+            ],
+          });
+          return;
+        } catch {
+          // fallback to banner already shown
+        }
+      }
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
         return;
       }

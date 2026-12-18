@@ -1,7 +1,9 @@
 import { initializeApp } from 'firebase/app';
+import { Browser } from '@capacitor/browser';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -16,8 +18,10 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { UserProfile } from '../types';
+import { isNativeApp } from './api';
 
 export const ADMIN_EMAIL = 'amirdesign1991@gmail.com';
+export const MOBILE_AUTH_SCHEME = 'ir.dokanoapp.instaclub://auth';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -99,9 +103,45 @@ export function isVerifiedAdminUser(user: User | null): boolean {
   );
 }
 
-export async function signInWithGoogle(): Promise<User> {
+export async function signInWithGoogle(): Promise<User | null> {
+  if (isNativeApp()) {
+    const authBridgeBase = (
+      import.meta.env.VITE_API_BASE_URL || 'https://insta.dokanoapp.ir'
+    ).replace(/\/+$/, '');
+    await Browser.open({
+      url: `${authBridgeBase}/?mobile_auth=1`,
+      presentationStyle: 'popover',
+    });
+    return null;
+  }
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
+}
+
+export async function triggerGooglePopupForMobileBridge(): Promise<string> {
+  const res = await signInWithPopup(auth, googleProvider);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(res);
+  const params = new URLSearchParams();
+  if (oauthCred?.idToken) params.set('id_token', oauthCred.idToken);
+  if (oauthCred?.accessToken) params.set('access_token', oauthCred.accessToken);
+  return `${MOBILE_AUTH_SCHEME}?${params.toString()}`;
+}
+
+export async function completeMobileAuthFromUrl(incomingUrl: string): Promise<User | null> {
+  if (!incomingUrl.startsWith(MOBILE_AUTH_SCHEME)) return null;
+  try {
+    await Browser.close();
+  } catch {
+    // ignore if browser already closed
+  }
+  const queryPart = incomingUrl.split('?')[1] || '';
+  const params = new URLSearchParams(queryPart);
+  const idToken = params.get('id_token');
+  const accessToken = params.get('access_token');
+  if (!idToken && !accessToken) return null;
+  const credential = GoogleAuthProvider.credential(idToken || null, accessToken || null);
+  const userCred = await signInWithCredential(auth, credential);
+  return userCred.user;
 }
 
 export async function signOutAccount(): Promise<void> {

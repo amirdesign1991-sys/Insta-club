@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">اینستا کلاب</string>
+    <string name="title_activity_main">اینستا کلاب</string>
+    <string name="package_name">ir.dokanoapp.instaclub</string>
+    <string name="custom_url_scheme">ir.dokanoapp.instaclub</string>
+</resources>

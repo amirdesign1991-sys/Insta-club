@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -36,8 +37,10 @@ import { PlanAndSchedule } from './components/PlanAndSchedule';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { StoryStudio } from './components/StoryStudio';
 import { useStoryNotifications } from './hooks/usePWA';
+import { apiUrl, isNativeApp } from './lib/api';
 import {
   auth,
+  completeMobileAuthFromUrl,
   db,
   ensureUserProfile,
   handleFirestoreError,
@@ -45,6 +48,7 @@ import {
   OperationType,
   signInWithGoogle,
   signOutAccount,
+  triggerGooglePopupForMobileBridge,
 } from './lib/firebase';
 import type {
   AppConfig,
@@ -121,9 +125,42 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [isDark]);
 
+  const [mobileBridgeBusy, setMobileBridgeBusy] = useState(false);
+  const [mobileBridgeError, setMobileBridgeError] = useState('');
+  const isMobileAuthBridge =
+    !isNativeApp() &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mobile_auth') === '1';
+
+  // Native Android deep-link Google Sign-In callback + hardware back button
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const urlHandlePromise = CapacitorApp.addListener('appUrlOpen', async ({ url }) => {
+      try {
+        const signedIn = await completeMobileAuthFromUrl(url);
+        if (signedIn) {
+          showToast('خوش آمدید! حساب شما متصل شد.');
+        }
+      } catch {
+        showToast('تایید ورود با گوگل ناموفق بود. دوباره تلاش کنید.');
+      }
+    });
+    const backHandlePromise = CapacitorApp.addListener('backButton', () => {
+      setActiveTab((prev) => {
+        if (prev !== 'home') return 'home';
+        void CapacitorApp.exitApp();
+        return prev;
+      });
+    });
+    return () => {
+      void urlHandlePromise.then((h) => h.remove());
+      void backHandlePromise.then((h) => h.remove());
+    };
+  }, [showToast]);
+
   // Fetch Meta readiness from Express server
   useEffect(() => {
-    fetch('/api/meta/status')
+    fetch(apiUrl('/api/meta/status'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) setMetaStatus(data as MetaStatus);
@@ -489,7 +526,9 @@ export default function App() {
     if (user) return user;
     try {
       const signedIn = await signInWithGoogle();
-      showToast('خوش آمدید! حساب شما متصل شد.');
+      if (signedIn) {
+        showToast('خوش آمدید! حساب شما متصل شد.');
+      }
       return signedIn;
     } catch {
       showToast('برای ذخیره و همگام‌سازی، لطفاً ورود با گوگل را تایید کنید.');
@@ -504,7 +543,7 @@ export default function App() {
     platform: SocialPlatform = 'instagram',
   ) => {
     try {
-      const res = await fetch('/api/platform/connect', {
+      const res = await fetch(apiUrl('/api/platform/connect'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ handleOrUrl, niche, manualBio, platform }),
@@ -1016,6 +1055,50 @@ export default function App() {
       handleFirestoreError(err, OperationType.UPDATE, `communityMessages/${msg.id}`);
     }
   };
+
+  if (isMobileAuthBridge) {
+    const startMobileBridgeLogin = async () => {
+      setMobileBridgeBusy(true);
+      setMobileBridgeError('');
+      try {
+        const deepLinkUrl = await triggerGooglePopupForMobileBridge();
+        window.location.href = deepLinkUrl;
+      } catch {
+        setMobileBridgeError('ورود با گوگل تکمیل نشد. دوباره لمس کنید.');
+      } finally {
+        setMobileBridgeBusy(false);
+      }
+    };
+    return (
+      <div
+        dir="rtl"
+        className="min-h-dvh flex items-center justify-center bg-[#0B0D14] text-[#F4F5F8] p-6"
+      >
+        <div className="max-w-sm w-full rounded-2xl border border-white/10 bg-[#141824] p-6 text-center space-y-4">
+          <img
+            src="/pwa-192x192.png"
+            alt="اینستا کلاب"
+            className="w-16 h-16 rounded-2xl mx-auto object-cover"
+          />
+          <h1 className="text-lg font-extrabold">ورود امن به اپلیکیشن اینستا کلاب</h1>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            برای تایید حساب گوگل و بازگشت خودکار به اپلیکیشن نصبی، دکمه زیر را لمس کنید.
+          </p>
+          {mobileBridgeError && (
+            <p className="text-xs text-rose-400">{mobileBridgeError}</p>
+          )}
+          <button
+            type="button"
+            disabled={mobileBridgeBusy}
+            onClick={() => void startMobileBridgeLogin()}
+            className="w-full py-3 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+          >
+            {mobileBridgeBusy ? 'در حال اتصال به گوگل...' : 'تایید حساب گوگل و ورود'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Banned user lockout screen
   if (profile?.status === 'banned') {

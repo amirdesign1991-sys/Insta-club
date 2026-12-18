@@ -255,6 +255,23 @@ async function startServer() {
   app.set('trust proxy', 1);
 
   app.use((req, res, next) => {
+    const origin = String(req.headers.origin || '');
+    const allowedOrigins = [
+      'https://localhost',
+      'http://localhost',
+      'capacitor://localhost',
+      'https://insta.dokanoapp.ir',
+    ];
+    if (origin && (allowedOrigins.includes(origin) || origin.endsWith('.run.app'))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-XSS-Protection', '1; mode=block');
@@ -742,6 +759,48 @@ async function startServer() {
     } catch (err) {
       return handleAiError(err, res);
     }
+  });
+
+  // Digital Asset Links for Android TWA (Cafe Bazaar / Google Play)
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const envSha256 = (process.env.ANDROID_SHA256_FINGERPRINT || '').trim();
+    if (envSha256) {
+      return res.json([
+        {
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: {
+            namespace: 'android_app',
+            package_name: 'ir.dokanoapp.instaclub',
+            sha256_cert_fingerprints: [envSha256],
+          },
+        },
+      ]);
+    }
+    const candidates = [
+      path.resolve(__dirname, 'release-bazaar', 'assetlinks.json'),
+      path.resolve(__dirname, 'public', '.well-known', 'assetlinks.json'),
+      path.resolve(__dirname, 'dist', '.well-known', 'assetlinks.json'),
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        res.type('application/json');
+        return res.sendFile(filePath);
+      }
+    }
+    return res.json([]);
+  });
+
+  // Direct APK download when built on VPS via scripts/build-bazaar-apk.sh
+  app.get('/downloads/instaclub-bazaar.apk', (_req, res) => {
+    const apkPath = path.resolve(__dirname, 'release-bazaar', 'instaclub-bazaar.apk');
+    if (!fs.existsSync(apkPath)) {
+      return res.status(404).json({
+        error: 'فایل APK هنوز روی سرور ساخته نشده است. دستور bash scripts/build-bazaar-apk.sh را اجرا کنید.',
+      });
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="instaclub-bazaar.apk"');
+    return res.sendFile(apkPath);
   });
 
   if (!isProd) {

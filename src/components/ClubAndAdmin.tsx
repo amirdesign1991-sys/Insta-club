@@ -25,6 +25,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type {
   AppConfig,
   CommunityMessage,
@@ -466,7 +467,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
           )}
           {metaStatus?.configured && (
             <a
-              href="/api/meta/oauth/start"
+              href={apiUrl('/api/meta/oauth/start')}
               className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-xs font-semibold"
             >
               اتصال رسمی اینستاگرام از طریق متا

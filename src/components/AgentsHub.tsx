@@ -12,6 +12,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type {
   AgentCouncilResult,
   AutoReplyRule,
@@ -126,7 +127,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
     }
     setCouncilLoading(true);
     try {
-      const res = await fetch('/api/agents/council', {
+      const res = await fetch(apiUrl('/api/agents/council'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -152,7 +153,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
   const runSingleAgent = async () => {
     setCreatorLoading(true);
     try {
-      const res = await fetch('/api/agents/create', {
+      const res = await fetch(apiUrl('/api/agents/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -182,7 +183,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
     }
     setReplyLoading(true);
     try {
-      const res = await fetch('/api/agents/create', {
+      const res = await fetch(apiUrl('/api/agents/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

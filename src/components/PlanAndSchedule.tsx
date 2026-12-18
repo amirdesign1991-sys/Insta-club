@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type { DailyTask, MetaStatus, ScheduledStory } from '../types';
 
 const WEEK_DAYS = [
@@ -86,7 +87,7 @@ export const PlanAndSchedule: React.FC<PlanAndScheduleProps> = ({
   const refreshAlgorithmExercises = async () => {
     setRefreshingAlgo(true);
     try {
-      const res = await fetch('/api/agents/create', {
+      const res = await fetch(apiUrl('/api/agents/create'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -127,7 +128,7 @@ export const PlanAndSchedule: React.FC<PlanAndScheduleProps> = ({
   const handlePublishStory = async (story: ScheduledStory) => {
     if (metaStatus?.configured) {
       try {
-        const res = await fetch('/api/meta/publish-story', {
+        const res = await fetch(apiUrl('/api/meta/publish-story'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ storyId: story.id }),
