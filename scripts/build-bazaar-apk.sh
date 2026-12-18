@@ -13,7 +13,11 @@ APP_VERSION_CODE="${1:-1}"
 APP_VERSION_NAME="${2:-1.0.0}"
 
 echo "=== [1/6] Checking Java 21 & build tools ==="
-if ! java -version 2>&1 | grep -q 'version "21' || ! command -v keytool >/dev/null 2>&1; then
+if ! java -version 2>&1 | grep -q 'version "21' || \
+   ! command -v keytool >/dev/null 2>&1 || \
+   ! command -v unzip >/dev/null 2>&1 || \
+   ! command -v wget >/dev/null 2>&1 || \
+   ! command -v openssl >/dev/null 2>&1; then
   apt-get update -y
   DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-21-jdk unzip wget openssl
 fi
