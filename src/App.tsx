@@ -49,8 +49,10 @@ import {
   handleFirestoreError,
   isVerifiedAdminUser,
   OperationType,
+  resolveMobileBridgeRedirect,
   signInWithGoogle,
   signOutAccount,
+  startGoogleRedirectForMobileBridge,
   triggerGooglePopupForMobileBridge,
 } from './lib/firebase';
 import type {
@@ -140,10 +142,42 @@ export default function App() {
 
   const [mobileBridgeBusy, setMobileBridgeBusy] = useState(false);
   const [mobileBridgeError, setMobileBridgeError] = useState('');
+  const [mobileDeepLinkUrl, setMobileDeepLinkUrl] = useState('');
   const isMobileAuthBridge =
     !isNativeApp() &&
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mobile_auth') === '1';
+
+  useEffect(() => {
+    if (!isMobileAuthBridge) return;
+    let active = true;
+    setMobileBridgeBusy(true);
+    resolveMobileBridgeRedirect()
+      .then((deepLinkUrl) => {
+        if (!active || !deepLinkUrl) return;
+        setMobileDeepLinkUrl(deepLinkUrl);
+        window.location.href = deepLinkUrl;
+      })
+      .catch((err) => {
+        if (!active) return;
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setMobileBridgeError(
+            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
+          );
+        } else {
+          setMobileBridgeError(
+            'تکمیل ورود مستقیم انجام نشد. دوباره روی دکمه ورود بزنید.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setMobileBridgeBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isMobileAuthBridge]);
 
   // Native Android deep-link Google Sign-In callback + hardware back button
   useEffect(() => {
@@ -1070,14 +1104,39 @@ export default function App() {
   };
 
   if (isMobileAuthBridge) {
-    const startMobileBridgeLogin = async () => {
+    const startMobileBridgeRedirect = async () => {
+      setMobileBridgeBusy(true);
+      setMobileBridgeError('');
+      try {
+        await startGoogleRedirectForMobileBridge();
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setMobileBridgeError(
+            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
+          );
+        } else {
+          setMobileBridgeError('ورود با گوگل تکمیل نشد. گزینه روش جایگزین را امتحان کنید.');
+        }
+        setMobileBridgeBusy(false);
+      }
+    };
+    const startMobileBridgePopup = async () => {
       setMobileBridgeBusy(true);
       setMobileBridgeError('');
       try {
         const deepLinkUrl = await triggerGooglePopupForMobileBridge();
+        setMobileDeepLinkUrl(deepLinkUrl);
         window.location.href = deepLinkUrl;
-      } catch {
-        setMobileBridgeError('ورود با گوگل تکمیل نشد. دوباره لمس کنید.');
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setMobileBridgeError(
+            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
+          );
+        } else {
+          setMobileBridgeError('پنجره ورود گوگل در این مرورگر مسدود شد. روی دکمه اصلی بالا بزنید.');
+        }
       } finally {
         setMobileBridgeBusy(false);
       }
@@ -1085,29 +1144,53 @@ export default function App() {
     return (
       <div
         dir="rtl"
-        className="min-h-dvh flex items-center justify-center bg-[#0B0D14] text-[#F4F5F8] p-6"
+        className="min-h-dvh flex items-center justify-center bg-[#07080D] text-[#F4F5F8] p-6"
       >
-        <div className="max-w-sm w-full rounded-2xl border border-white/10 bg-[#141824] p-6 text-center space-y-4">
+        <div className="max-w-sm w-full rounded-2xl surface-card p-6 text-center space-y-4">
           <img
             src="/pwa-192x192.png"
             alt="اینستا کلاب"
             className="w-16 h-16 rounded-2xl mx-auto object-cover"
           />
           <h1 className="text-lg font-extrabold">ورود امن به اپلیکیشن اینستا کلاب</h1>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            برای تایید حساب گوگل و بازگشت خودکار به اپلیکیشن نصبی، دکمه زیر را لمس کنید.
-          </p>
-          {mobileBridgeError && (
-            <p className="text-xs text-rose-400">{mobileBridgeError}</p>
+          {mobileDeepLinkUrl ? (
+            <>
+              <p className="text-xs text-emerald-400 leading-relaxed font-semibold">
+                حساب گوگل شما تایید شد! اگر به صورت خودکار به اپلیکیشن برنگشتید، دکمه زیر را لمس کنید.
+              </p>
+              <a
+                href={mobileDeepLinkUrl}
+                className="btn-primary block w-full py-3 rounded-xl text-sm font-bold"
+              >
+                بازگشت به اپلیکیشن اینستا کلاب
+              </a>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                برای تایید حساب گوگل و بازگشت خودکار به اپلیکیشن نصبی، دکمه زیر را لمس کنید.
+              </p>
+              {mobileBridgeError && (
+                <p className="text-xs text-rose-400 leading-relaxed">{mobileBridgeError}</p>
+              )}
+              <button
+                type="button"
+                disabled={mobileBridgeBusy}
+                onClick={() => void startMobileBridgeRedirect()}
+                className="btn-primary w-full py-3 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60"
+              >
+                {mobileBridgeBusy ? 'در حال اتصال به گوگل...' : 'تایید حساب گوگل و ورود'}
+              </button>
+              <button
+                type="button"
+                disabled={mobileBridgeBusy}
+                onClick={() => void startMobileBridgePopup()}
+                className="w-full py-2.5 rounded-xl surface-recessed text-xs font-semibold text-slate-300 cursor-pointer disabled:opacity-60"
+              >
+                روش جایگزین (پنجره بازشو)
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            disabled={mobileBridgeBusy}
-            onClick={() => void startMobileBridgeLogin()}
-            className="w-full py-3 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
-          >
-            {mobileBridgeBusy ? 'در حال اتصال به گوگل...' : 'تایید حساب گوگل و ورود'}
-          </button>
         </div>
       </div>
     );

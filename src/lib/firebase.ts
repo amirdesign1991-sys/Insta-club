@@ -1,10 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import { Browser } from '@capacitor/browser';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  setPersistence,
   signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -49,6 +53,7 @@ function initFirestoreClient(): Firestore {
 export const db = initFirestoreClient();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const OperationType = {
   CREATE: 'create',
@@ -157,7 +162,24 @@ export async function signInWithGoogle(): Promise<User | null> {
   return cred.user;
 }
 
+export async function startGoogleRedirectForMobileBridge(): Promise<void> {
+  await setPersistence(auth, browserLocalPersistence);
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function resolveMobileBridgeRedirect(): Promise<string | null> {
+  const res = await getRedirectResult(auth);
+  if (!res) return null;
+  const oauthCred = GoogleAuthProvider.credentialFromResult(res);
+  const params = new URLSearchParams();
+  if (oauthCred?.idToken) params.set('id_token', oauthCred.idToken);
+  if (oauthCred?.accessToken) params.set('access_token', oauthCred.accessToken);
+  if (!params.get('id_token') && !params.get('access_token')) return null;
+  return `${MOBILE_AUTH_SCHEME}?${params.toString()}`;
+}
+
 export async function triggerGooglePopupForMobileBridge(): Promise<string> {
+  await setPersistence(auth, browserLocalPersistence);
   const res = await signInWithPopup(auth, googleProvider);
   const oauthCred = GoogleAuthProvider.credentialFromResult(res);
   const params = new URLSearchParams();
