@@ -6,11 +6,11 @@ on:
       version_code:
         description: 'Android versionCode (increment for each Cafe Bazaar update)'
         required: true
-        default: '1'
+        default: '3'
       version_name:
         description: 'Android versionName'
         required: true
-        default: '1.0.0'
+        default: '1.2.0'
 
 jobs:
   build-native-android:
@@ -30,18 +30,20 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 35 build tools
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Install dependencies & sync Capacitor native bundle
         run: |
           npm install --legacy-peer-deps
-          npm run build
+          rm -rf dist android/app/src/main/assets/public
+          CAPACITOR_BUILD=1 npm run build
           npx cap sync android
 
       - name: Prepare signing keystore
@@ -68,7 +70,6 @@ jobs:
 
       - name: Build signed native Release APK & AAB
         env:
-          BAZAAR_KEYSTORE_PATH: ${{ runner.temp }}/../../../home/runner/keys/bazaar.keystore
           BAZAAR_KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.pass }}
           BAZAAR_KEY_ALIAS: instaclub
           BAZAAR_KEY_PASSWORD: ${{ steps.keystore.outputs.pass }}

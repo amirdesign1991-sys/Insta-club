@@ -94,9 +94,27 @@ export BAZAAR_KEY_PASSWORD="$KEY_PASS"
 export BAZAAR_VERSION_CODE="$APP_VERSION_CODE"
 export BAZAAR_VERSION_NAME="$APP_VERSION_NAME"
 
+GRADLE_EXTRA_ARGS=()
+ARCH="$(uname -m)"
+if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+  echo "Detected ARM64 host ($ARCH). Checking native aapt2 override..."
+  if ! command -v aapt2 >/dev/null 2>&1; then
+    apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y aapt2 || true
+  fi
+  if command -v aapt2 >/dev/null 2>&1; then
+    AAPT2_BIN="$(command -v aapt2)"
+    echo "Using native ARM64 aapt2: $AAPT2_BIN"
+    GRADLE_EXTRA_ARGS+=("-Pandroid.aapt2FromMavenOverride=$AAPT2_BIN")
+  else
+    echo "ERROR: Official Google aapt2 binary is x86_64-only and cannot run on ARM64 ($ARCH)."
+    echo "Run the GitHub Actions workflow 'Build Cafe Bazaar Native Android App (APK & AAB)' instead."
+    exit 1
+  fi
+fi
+
 cd "$ANDROID_DIR"
 chmod +x ./gradlew
-./gradlew --no-daemon assembleRelease bundleRelease
+./gradlew --no-daemon "${GRADLE_EXTRA_ARGS[@]}" assembleRelease bundleRelease
 
 echo "=== [6/6] Exporting & verifying Cafe Bazaar APK & AAB ==="
 mkdir -p "$OUT_DIR"
