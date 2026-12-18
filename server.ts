@@ -761,6 +761,115 @@ async function startServer() {
     }
   });
 
+  // AI Video Edit Director (returns structured edit plan applied directly inside VideoStudio)
+  app.post('/api/video/ai-edit', async (req, res) => {
+    const promptText = String(req.body?.prompt || '').trim().slice(0, 800);
+    const niche = String(req.body?.niche || '').trim().slice(0, 200);
+    const platform = normalizePlatform(req.body?.platform);
+    const platformLabel = PLATFORM_LABELS[platform];
+    const durationSec = Math.min(300, Math.max(3, Number(req.body?.durationSec) || 15));
+    const goal = String(req.body?.goal || 'فروش محصول').trim().slice(0, 80);
+
+    if (!promptText && !niche) {
+      return res.status(400).json({ error: 'موضوع ویدیو یا هدف ادیت را بنویسید.' });
+    }
+
+    try {
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        store: false,
+        system_instruction:
+          `تو کارگردان حرفه‌ای ادیت ریلز و ویدیوی فروش (سبک InShot/CapCut) برای ${platformLabel} هستی. بر اساس موضوع ویدیو و مدت آن (${Math.round(durationSec)} ثانیه)، یک برنامه ادیت دقیق شامل فیلتر رنگی، سرعت پخش، نسبت تصویر، پیشنهاد حال‌وهوای موزیک، کپشن فروش و ۴ متن/زیرنویس کوتاه زمان‌بندی‌شده (قلاب شروع، ۲ نکته میانی و دعوت به اقدام پایانی) به فارسی روان تولید کن. هر متن روی ویدیو باید بسیار کوتاه (حداکثر ۶ کلمه)، کوبنده و خوانا باشد.`,
+        input: `پلتفرم: ${platformLabel}
+حوزه کاری: ${niche || 'عمومی'}
+هدف ادیت: ${goal}
+مدت ویدیو: ${Math.round(durationSec)} ثانیه
+توضیح کاربر: ${promptText || 'یک ادیت ریلز پربازده و پرانرژی برای جذب مشتری بساز'}
+
+filterId فقط یکی از: original | warm | cinema | vivid | bright | noir
+speed فقط یکی از: 0.75 | 1 | 1.25 | 1.5
+aspectRatio فقط یکی از: 9:16 | 4:5 | 1:1 | 16:9
+startRatio و endRatio عددی بین 0 تا 1 هستند (مثلاً قلاب اول: 0 تا 0.25، نکته دوم: 0.25 تا 0.55، نکته سوم: 0.55 تا 0.8، دعوت به اقدام: 0.78 تا 1).`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              filterId: { type: 'string' },
+              speed: { type: 'number' },
+              aspectRatio: { type: 'string' },
+              musicMood: { type: 'string' },
+              coverTitle: { type: 'string' },
+              caption: { type: 'string' },
+              rationale: { type: 'string' },
+              overlays: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    text: { type: 'string' },
+                    startRatio: { type: 'number' },
+                    endRatio: { type: 'number' },
+                    position: { type: 'string' },
+                    color: { type: 'string' },
+                    bgColor: { type: 'string' },
+                  },
+                  required: ['text', 'startRatio', 'endRatio', 'position', 'color', 'bgColor'],
+                },
+              },
+            },
+            required: [
+              'filterId',
+              'speed',
+              'aspectRatio',
+              'musicMood',
+              'coverTitle',
+              'caption',
+              'rationale',
+              'overlays',
+            ],
+          },
+        },
+      });
+
+      const raw = JSON.parse(interaction.output_text?.trim() || '{}');
+      const allowedFilters = ['original', 'warm', 'cinema', 'vivid', 'bright', 'noir'];
+      const allowedRatios = ['9:16', '4:5', '1:1', '16:9'];
+      const allowedSpeeds = [0.75, 1, 1.25, 1.5];
+      const filterId = allowedFilters.includes(raw.filterId) ? raw.filterId : 'vivid';
+      const aspectRatio = allowedRatios.includes(raw.aspectRatio) ? raw.aspectRatio : '9:16';
+      const speed = allowedSpeeds.reduce((prev, curr) =>
+        Math.abs(curr - Number(raw.speed || 1)) < Math.abs(prev - Number(raw.speed || 1)) ? curr : prev,
+      );
+      const overlays = Array.isArray(raw.overlays)
+        ? raw.overlays.slice(0, 5).map((o: Record<string, unknown>) => ({
+            text: String(o.text || '').trim().slice(0, 80),
+            startRatio: Math.min(0.95, Math.max(0, Number(o.startRatio) || 0)),
+            endRatio: Math.min(1, Math.max(0.08, Number(o.endRatio) || 1)),
+            position:
+              o.position === 'top' || o.position === 'center' ? o.position : 'bottom',
+            color: /^#[0-9a-fA-F]{6}$/.test(String(o.color || '')) ? String(o.color) : '#FFFFFF',
+            bgColor: /^#[0-9a-fA-F]{6}$/.test(String(o.bgColor || '')) ? String(o.bgColor) : '#0B0D14',
+          })).filter((o: { text: string }) => Boolean(o.text))
+        : [];
+
+      return res.json({
+        filterId,
+        speed,
+        aspectRatio,
+        musicMood: String(raw.musicMood || 'پرانرژی و مدرن').slice(0, 120),
+        coverTitle: String(raw.coverTitle || '').slice(0, 100),
+        caption: String(raw.caption || '').slice(0, 1000),
+        rationale: String(raw.rationale || '').slice(0, 400),
+        overlays,
+      });
+    } catch (err) {
+      return handleAiError(err, res);
+    }
+  });
+
   // Digital Asset Links for Android TWA (Cafe Bazaar / Google Play)
   app.get('/.well-known/assetlinks.json', (_req, res) => {
     const envSha256 = (process.env.ANDROID_SHA256_FINGERPRINT || '').trim();

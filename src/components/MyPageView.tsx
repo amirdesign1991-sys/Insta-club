@@ -385,7 +385,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
       )}
 
       {/* Saved Page Profile Viewer */}
-      <section className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-5 space-y-4">
+      <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             {activeAvatar ? (
@@ -393,16 +393,16 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
                 src={activeAvatar}
                 alt={activeHandle}
                 referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-2xl object-cover border border-black/10 dark:border-white/15 shrink-0"
+                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[#FF3E6C]/35 shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FF3E6C] to-[#7B42F6] text-white flex items-center justify-center text-xl font-extrabold shrink-0">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FF3E6C] to-[#7B42F6] text-white flex items-center justify-center text-xl font-black shrink-0 shadow-lg shadow-[#FF3E6C]/25">
                 {activeHandle.slice(0, 2).toUpperCase()}
               </div>
             )}
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <h1 className="text-lg font-extrabold truncate" dir="ltr">
+                <h1 className="text-xl font-black truncate tracking-tight" dir="ltr">
                   @{activeHandle}
                 </h1>
                 <span className="text-slate-500 dark:text-slate-400">
@@ -412,7 +412,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
                   <span className="text-[#FF3E6C] font-bold">· Pro فعال</span>
                 )}
               </div>
-              <div className="text-xs text-slate-600 dark:text-slate-300">
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 {savedPage?.title && savedPage.title !== `@${activeHandle}`
                   ? savedPage.title
                   : savedPage?.niche || profile?.niche || 'فروشگاه و تولید محتوا'}
@@ -430,7 +430,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
               type="button"
               disabled={refreshing}
               onClick={() => void handleSyncNow()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-black/10 dark:border-white/15 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl surface-recessed text-xs font-bold cursor-pointer whitespace-nowrap min-h-[42px]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               بروزرسانی آمار پیج
@@ -439,7 +439,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
               href={getExternalPageUrl(selectedPlatform, activeHandle)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF3E6C] text-white text-xs font-bold whitespace-nowrap"
+              className="btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap min-h-[42px]"
             >
               <span>مشاهده پیج اصلی</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -448,30 +448,30 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
         </div>
 
         {/* Metrics Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-black/10 dark:border-white/10">
-          <div className="rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-3 text-center">
-            <div className="text-base font-extrabold tabular-nums">
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-black/[0.06] dark:divide-white/[0.07] rounded-xl surface-recessed overflow-hidden">
+          <div className="p-3.5 text-center">
+            <div className="text-xl font-black tabular-nums">
               {activeFollowers > 0 ? activeFollowers.toLocaleString('fa-IR') : '—'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">دنبال‌کننده</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">دنبال‌کننده</div>
           </div>
-          <div className="rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-3 text-center">
-            <div className="text-base font-extrabold tabular-nums">
+          <div className="p-3.5 text-center border-r border-black/[0.06] dark:border-white/[0.07] sm:border-r-0">
+            <div className="text-xl font-black tabular-nums">
               {activeFollowing > 0 ? activeFollowing.toLocaleString('fa-IR') : '—'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">دنبال‌شده</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">دنبال‌شده</div>
           </div>
-          <div className="rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-3 text-center">
-            <div className="text-base font-extrabold tabular-nums">
+          <div className="p-3.5 text-center">
+            <div className="text-xl font-black tabular-nums">
               {activePostsCount > 0 ? activePostsCount.toLocaleString('fa-IR') : '—'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">پست / مطلب</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">پست / مطلب</div>
           </div>
-          <div className="rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-3 text-center">
-            <div className="text-base font-extrabold tabular-nums text-[#FF3E6C]">
+          <div className="p-3.5 text-center border-r border-black/[0.06] dark:border-white/[0.07] sm:border-r-0">
+            <div className="text-xl font-black tabular-nums text-[#FF3E6C]">
               {activeReachScore > 0 ? `${activeReachScore}/100` : '—'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">امتیاز رشد و فروش</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">امتیاز رشد و فروش</div>
           </div>
         </div>
 

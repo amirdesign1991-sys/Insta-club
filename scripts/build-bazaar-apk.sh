@@ -71,6 +71,7 @@ echo "Release Keystore SHA-256: $SHA256_FP"
 
 echo "=== [4/6] Bundling React/Vite app inside standalone Android APK ==="
 cd "$ROOT_DIR"
+npm install --legacy-peer-deps
 npm run build
 npx cap sync android
 

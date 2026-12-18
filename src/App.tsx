@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
+import { StatusBar, Style as StatusBarStyle } from '@capacitor/status-bar';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -21,6 +22,7 @@ import {
   Bot,
   CalendarCheck2,
   Crown,
+  Film,
   Home,
   LayoutGrid,
   Megaphone,
@@ -36,6 +38,7 @@ import { MyPageView } from './components/MyPageView';
 import { PlanAndSchedule } from './components/PlanAndSchedule';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { StoryStudio } from './components/StoryStudio';
+import { VideoStudio } from './components/VideoStudio';
 import { useStoryNotifications } from './hooks/usePWA';
 import { apiUrl, isNativeApp } from './lib/api';
 import {
@@ -72,7 +75,7 @@ import type {
 const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'خانه', icon: Home },
   { id: 'mypage', label: 'پیج من', icon: LayoutGrid },
-  { id: 'story', label: 'استوری', icon: Palette },
+  { id: 'story', label: 'استودیو', icon: Palette },
   { id: 'agents', label: 'ایجنت‌ها', icon: Bot },
   { id: 'plan', label: 'برنامه', icon: CalendarCheck2 },
   { id: 'club', label: 'کلاب', icon: UserCircle2 },
@@ -82,6 +85,7 @@ const PENDING_PAGE_STORAGE_KEY = 'instaclub_pending_page_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [studioMode, setStudioMode] = useState<'story' | 'video'>('story');
   const [clubSection, setClubSection] = useState<ClubSectionTab>('subscription');
   const [isDark, setIsDark] = useState(true);
   const [authReady, setAuthReady] = useState(false);
@@ -123,6 +127,14 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    if (isNativeApp()) {
+      void StatusBar.setStyle({
+        style: isDark ? StatusBarStyle.Dark : StatusBarStyle.Light,
+      }).catch(() => {});
+      void StatusBar.setBackgroundColor({
+        color: isDark ? '#07080D' : '#F4F5F8',
+      }).catch(() => {});
+    }
   }, [isDark]);
 
   const [mobileBridgeBusy, setMobileBridgeBusy] = useState(false);
@@ -1126,34 +1138,36 @@ export default function App() {
   }
 
   const todayScheduledCount = scheduledStories.filter((s) => s.status === 'scheduled').length;
+  const pendingDmCount = dmThreads.filter((t) => t.status === 'unread').length;
+  const completedTasksCount = tasks.filter((t) => t.completed).length;
 
   return (
-    <div dir="rtl" className="min-h-dvh flex flex-col bg-[#F6F6F9] dark:bg-[#0B0D14] text-[#11131C] dark:text-[#F4F5F8]">
+    <div dir="rtl" className="studio-shell min-h-dvh flex flex-col text-[#11131C] dark:text-[#F4F5F8]">
       {/* Safe-area Top Bar (3-zone contract) */}
-      <header className="sticky top-0 z-40 pt-safe bg-[#F6F6F9]/90 dark:bg-[#0B0D14]/90 backdrop-blur-md border-b border-black/10 dark:border-white/10">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 pt-safe bg-[#F4F5F8]/82 dark:bg-[#07080D]/82 backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08]">
+        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
           {/* Zone 1: Brand */}
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="btn-tactile flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <img
               src="/src/assets/images/instaclub_logo_mark_1797524857565.jpg"
               alt="اینستا کلاب"
-              className="w-8 h-8 rounded-xl object-cover border border-white/10"
+              className="w-8 h-8 rounded-xl object-cover ring-1 ring-black/10 dark:ring-white/15 shadow-sm"
             />
-            <span className="text-base font-extrabold tracking-tight">اینستا کلاب</span>
+            <span className="text-[15px] font-black tracking-tight">اینستا کلاب</span>
           </button>
 
           {/* Zone 2: Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-semibold">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition cursor-pointer ${
+                className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition cursor-pointer ${
                   activeTab === item.id
                     ? 'border-[#FF3E6C] text-[#FF3E6C] font-bold'
                     : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1170,7 +1184,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openClubSection('admin')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>مدیریت</span>
@@ -1181,10 +1195,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openClubSection('subscription')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/15 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl surface-recessed text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer max-w-[140px]"
               >
-                {profile?.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C]" />}
-                <span>
+                {profile?.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C] shrink-0" />}
+                <span className="truncate">
                   {profile?.instagramHandle ||
                   profile?.eitaaHandle ||
                   profile?.rubikaHandle ||
@@ -1195,14 +1209,14 @@ export default function App() {
                         profile.rubikaHandle ||
                         profile.baleHandle
                       }`
-                    : 'اشتراک و حساب'}
+                    : 'حساب و اشتراک'}
                 </span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => void requireSignedIn()}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-tactile px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 ورود با گوگل
               </button>
@@ -1249,18 +1263,28 @@ export default function App() {
           </div>
         )}
 
+        <div key={activeTab} className="tab-stage">
         {activeTab === 'home' && (
           <HomeView
             profile={profile}
             isAdmin={isAdmin}
             scheduledStories={scheduledStories}
+            savedPagesCount={savedPages.length}
+            pendingDmCount={pendingDmCount}
+            completedTasksCount={completedTasksCount}
+            totalTasksCount={tasks.length}
             auditResult={auditResult}
             onConnectPlatform={handleConnectPlatform}
             onSelectEnergy={handleSelectEnergy}
             onNavigate={setActiveTab}
             onOpenClubSection={openClubSection}
+            onOpenVideoStudio={() => {
+              setStudioMode('video');
+              setActiveTab('story');
+            }}
             onSendSlidesToStoryStudio={(slides) => {
               setIncomingDrafts(slides);
+              setStudioMode('story');
               setActiveTab('story');
             }}
           />
@@ -1284,12 +1308,45 @@ export default function App() {
         )}
 
         {activeTab === 'story' && (
-          <StoryStudio
-            incomingDrafts={incomingDrafts}
-            scheduledCountToday={todayScheduledCount}
-            onSaveScheduledStory={handleSaveScheduledStory}
-            onToast={showToast}
-          />
+          <div className="space-y-4">
+            <div className="surface-recessed p-1 rounded-2xl grid grid-cols-2 gap-1 max-w-md mx-auto">
+              <button
+                type="button"
+                onClick={() => setStudioMode('story')}
+                className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
+                  studioMode === 'story'
+                    ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Palette className="w-4 h-4 shrink-0" />
+                <span>طراحی استوری</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioMode('video')}
+                className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
+                  studioMode === 'video'
+                    ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Film className="w-4 h-4 shrink-0" />
+                <span>تدوینگر ویدیو و ریلز (AI)</span>
+              </button>
+            </div>
+
+            {studioMode === 'story' ? (
+              <StoryStudio
+                incomingDrafts={incomingDrafts}
+                scheduledCountToday={todayScheduledCount}
+                onSaveScheduledStory={handleSaveScheduledStory}
+                onToast={showToast}
+              />
+            ) : (
+              <VideoStudio niche={profile?.niche || ''} onToast={showToast} />
+            )}
+          </div>
         )}
 
         {activeTab === 'agents' && (
@@ -1308,6 +1365,7 @@ export default function App() {
             onDeleteAutoReply={handleDeleteAutoReply}
             onSendSlidesToStoryStudio={(slides) => {
               setIncomingDrafts(slides);
+              setStudioMode('story');
               setActiveTab('story');
             }}
             onAddTasksFromCouncil={handleAddTasksFromCouncil}
@@ -1364,14 +1422,15 @@ export default function App() {
             onToast={showToast}
           />
         )}
+        </div>
       </main>
 
-      {/* Mobile 6-Tab Bottom Bar with Safe Area */}
+      {/* Mobile 6-Tab Native Command Dock with Safe Area */}
       <nav
         aria-label="ناوبری اصلی"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[#F6F6F9]/95 dark:bg-[#0B0D14]/95 backdrop-blur-md border-t border-black/10 dark:border-white/10"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[#F4F5F8]/90 dark:bg-[#07080D]/92 backdrop-blur-xl border-t border-black/[0.06] dark:border-white/[0.08]"
       >
-        <div className="grid grid-cols-6 h-16 items-center">
+        <div className="grid grid-cols-6 h-16 items-stretch">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1380,12 +1439,22 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center min-h-[44px] transition cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center min-h-[48px] transition-transform duration-150 active:scale-95 cursor-pointer ${
                   active ? 'text-[#FF3E6C]' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold mt-1 whitespace-nowrap">
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-[#FF3E6C]"
+                  />
+                )}
+                <Icon className={`w-5 h-5 transition-transform ${active ? 'scale-105' : ''}`} />
+                <span
+                  className={`text-[10px] mt-1 whitespace-nowrap ${
+                    active ? 'font-extrabold' : 'font-semibold'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>

@@ -60,12 +60,12 @@ interface AgentsHubProps {
 }
 
 const DEPARTMENTS = [
-  { name: 'مدیرکل رشد', role: 'هماهنگی تیم و اولویت اول' },
-  { name: 'آنالیزور پیج', role: 'عیب‌یابی بایو و قلاب' },
-  { name: 'شکارچی ترند', role: 'جمع‌آوری ایده بین‌حوزه‌ای' },
-  { name: 'مربی الگوریتم', role: 'تمرین روزانه و واچ‌تایم' },
-  { name: 'طراح استوری', role: 'اسلایدهای استوری‌فونت' },
-  { name: 'ادمین دایرکت', role: 'تبدیل کامنت و دایرکت به فروش' },
+  { index: '01', name: 'مدیرکل رشد', role: 'اولویت اول و برنامه امروز', goal: 'بهترین برنامه عملی امروز برای رشد و فروش پیج من چیه؟' },
+  { index: '02', name: 'آنالیزور پیج', role: 'عیب‌یابی بایو و قلاب', goal: 'بیو و ویترین پیج من را نقد کن و ۳ اصلاح فوری فروش بده' },
+  { index: '03', name: 'شکارچی ترند', role: 'ایده‌های داغ بین‌حوزه‌ای', goal: '۵ ایده ترند و وایرال متناسب با محصول من پیشنهاد بده' },
+  { index: '04', name: 'مربی الگوریتم', role: 'واچ‌تایم و جذب مخاطب', goal: 'ایده ریلز وایرال بر اساس الگوریتم برای جذب فالوور واقعی بده' },
+  { index: '05', name: 'طراح استوری', role: 'اسلایدهای فروش استوری‌فونت', goal: 'سناریوی ۳ اسلاید استوری فروش قدرتمند با دعوت به دایرکت بنویس' },
+  { index: '06', name: 'ادمین دایرکت', role: 'تبدیل پیام به سفارش قطعی', goal: 'پاسخ‌های حرفه‌ای فروش برای تبدیل دایرکت و کامنت به خرید بنویس' },
 ];
 
 export const AgentsHub: React.FC<AgentsHubProps> = ({
@@ -236,7 +236,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
   return (
     <div className="space-y-5">
       {/* Target Platform Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] px-4 py-2.5">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3">
         <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
           پلتفرم هدف تولید محتوا و فروش:
         </span>
@@ -246,10 +246,10 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
               key={p.id}
               type="button"
               onClick={() => setTargetPlatform(p.id)}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition cursor-pointer ${
+              className={`btn-tactile px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                 targetPlatform === p.id
                   ? 'bg-[#7B42F6] text-white'
-                  : 'border border-black/10 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  : 'surface-recessed text-slate-600 dark:text-slate-300'
               }`}
             >
               {p.label}
@@ -259,7 +259,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
       </div>
 
       {/* Sub-navigation */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10">
+      <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl surface-recessed">
         {[
           { id: 'council', label: 'تیم ۶ ایجنت', icon: Users },
           { id: 'creator', label: 'تولید و شکار ایده', icon: TrendingUp },
@@ -271,10 +271,10 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+              className={`btn-tactile flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer min-h-[42px] ${
                 subTab === t.id
                   ? 'bg-[#FF3E6C] text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -287,10 +287,10 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
       {subTab === 'council' && (
         <div className="space-y-5">
           {/* Department Overview */}
-          <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-4">
+          <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold">اتاق هم‌فکری ایجنت‌های رشد و فروش</h2>
+                <h2 className="text-lg font-black">اتاق فرمان ۶ ایجنت رشد و فروش</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   هر ایجنت مسئول یک دپارتمان است و قبل از پیشنهاد نهایی با بقیه همکارانش مشورت می‌کند.
                 </p>
@@ -301,20 +301,26 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               {DEPARTMENTS.map((d) => (
-                <div
+                <button
                   key={d.name}
-                  className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-2.5"
+                  type="button"
+                  onClick={() => {
+                    setGoal(d.goal);
+                    void runCouncil(d.goal);
+                  }}
+                  className="btn-tactile text-right rounded-xl surface-recessed p-3 hover:border-[#FF3E6C]/60 cursor-pointer space-y-1.5"
                 >
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#FF3E6C]">
-                    <Bot className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{d.name}</span>
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+                    <span>{d.index}</span>
+                    <Bot className="w-3.5 h-3.5 text-[#FF3E6C] shrink-0" />
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                  <div className="text-xs font-extrabold truncate">{d.name}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2">
                     {d.role}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -349,7 +355,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
                 type="button"
                 disabled={councilLoading}
                 onClick={() => void runCouncil()}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-sm font-bold hover:opacity-95 transition disabled:opacity-60 cursor-pointer flex items-center justify-center gap-2"
+                className="btn-primary w-full py-3.5 px-4 rounded-xl text-sm font-bold disabled:opacity-60 cursor-pointer flex items-center justify-center gap-2 min-h-[48px]"
               >
                 <Sparkles className="w-4 h-4" />
                 {councilLoading

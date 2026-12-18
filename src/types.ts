@@ -270,3 +270,38 @@ export interface StorySlideDraft {
   body: string;
   cta?: string;
 }
+
+export type VideoAspectRatio = '9:16' | '4:5' | '1:1' | '16:9';
+export type VideoFilterId = 'original' | 'warm' | 'cinema' | 'vivid' | 'bright' | 'noir';
+
+export interface VideoOverlayItem {
+  id: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  position: 'top' | 'center' | 'bottom';
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  bgColor: string;
+  hasBox: boolean;
+}
+
+export interface VideoAiEditPlan {
+  filterId: VideoFilterId;
+  speed: number;
+  aspectRatio: VideoAspectRatio;
+  musicMood: string;
+  coverTitle: string;
+  caption: string;
+  rationale: string;
+  overlays: {
+    text: string;
+    startRatio: number;
+    endRatio: number;
+    position: 'top' | 'center' | 'bottom';
+    color: string;
+    bgColor: string;
+  }[];
+}
+

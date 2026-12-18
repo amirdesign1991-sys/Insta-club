@@ -40,7 +40,7 @@ jobs:
 
       - name: Install dependencies & sync Capacitor native bundle
         run: |
-          npm ci
+          npm install --legacy-peer-deps
           npm run build
           npx cap sync android
 
