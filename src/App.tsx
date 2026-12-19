@@ -1,22 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { StatusBar, Style as StatusBarStyle } from '@capacitor/status-bar';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import {
   AlertTriangle,
   Bot,
@@ -32,6 +16,7 @@ import {
   UserCircle2,
 } from 'lucide-react';
 import { AgentsHub } from './components/AgentsHub';
+import { AuthModal } from './components/AuthModal';
 import { ClubAndAdmin, type ClubSectionTab } from './components/ClubAndAdmin';
 import { HomeView } from './components/HomeView';
 import { MyPageView } from './components/MyPageView';
@@ -41,20 +26,7 @@ import { StoryStudio } from './components/StoryStudio';
 import { VideoStudio } from './components/VideoStudio';
 import { useStoryNotifications } from './hooks/usePWA';
 import { apiUrl, isNativeApp } from './lib/api';
-import {
-  auth,
-  completeMobileAuthFromUrl,
-  db,
-  ensureUserProfile,
-  handleFirestoreError,
-  isVerifiedAdminUser,
-  OperationType,
-  resolveMobileBridgeRedirect,
-  signInWithGoogle,
-  signOutAccount,
-  startGoogleRedirectForMobileBridge,
-  triggerGooglePopupForMobileBridge,
-} from './lib/firebase';
+import { apiFetch, clearAuthToken, isVerifiedAdminUser, setAuthToken } from './lib/client';
 import type {
   AppConfig,
   AppTab,
@@ -85,13 +57,26 @@ const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ classN
 
 const PENDING_PAGE_STORAGE_KEY = 'instaclub_pending_page_v1';
 
+interface BootstrapPayload {
+  user?: UserProfile;
+  appConfig?: AppConfig;
+  scheduledStories?: ScheduledStory[];
+  savedIdeas?: SavedIdea[];
+  autoReplyRules?: AutoReplyRule[];
+  tasks?: DailyTask[];
+  savedPages?: ConnectedPage[];
+  dmThreads?: DmThread[];
+  messages?: CommunityMessage[];
+  subscriptionRequests?: SubscriptionRequest[];
+  adminUsers?: UserProfile[];
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [studioMode, setStudioMode] = useState<'story' | 'video'>('story');
   const [clubSection, setClubSection] = useState<ClubSectionTab>('subscription');
   const [isDark, setIsDark] = useState(true);
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [scheduledStories, setScheduledStories] = useState<ScheduledStory[]>([]);
   const [savedIdeas, setSavedIdeas] = useState<SavedIdea[]>([]);
@@ -110,7 +95,7 @@ export default function App() {
   const [alertBanner, setAlertBanner] = useState<{ title: string; body: string } | null>(null);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
 
-  const isAdmin = isVerifiedAdminUser(user);
+  const isAdmin = isVerifiedAdminUser(profile);
   const nativeShell = isNativeApp();
 
   const showToast = useCallback((msg: string) => {
@@ -121,6 +106,50 @@ export default function App() {
     setClubSection(section);
     setActiveTab('club');
   }, []);
+
+  const resetUserState = useCallback(() => {
+    setProfile(null);
+    setScheduledStories([]);
+    setSavedIdeas([]);
+    setAutoReplyRules([]);
+    setTasks([]);
+    setSavedPages([]);
+    setDmThreads([]);
+    setMessages([]);
+    setSubscriptionRequests([]);
+    setAdminUsers([]);
+  }, []);
+
+  const hydrateBootstrap = useCallback((data: BootstrapPayload) => {
+    if (data.user) setProfile(data.user);
+    if (data.appConfig) setAppConfig(data.appConfig);
+    if (Array.isArray(data.scheduledStories)) setScheduledStories(data.scheduledStories);
+    if (Array.isArray(data.savedIdeas)) setSavedIdeas(data.savedIdeas);
+    if (Array.isArray(data.autoReplyRules)) setAutoReplyRules(data.autoReplyRules);
+    if (Array.isArray(data.tasks)) setTasks(data.tasks);
+    if (Array.isArray(data.savedPages)) setSavedPages(data.savedPages);
+    if (Array.isArray(data.dmThreads)) setDmThreads(data.dmThreads);
+    if (Array.isArray(data.messages)) setMessages(data.messages);
+    if (Array.isArray(data.subscriptionRequests)) {
+      setSubscriptionRequests(data.subscriptionRequests);
+    }
+    if (Array.isArray(data.adminUsers)) setAdminUsers(data.adminUsers);
+  }, []);
+
+  const handleApiError = useCallback(
+    (err: unknown, fallback: string) => {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        clearAuthToken();
+        resetUserState();
+        setAuthModalOpen(true);
+        showToast('نشست شما منقضی شده است. لطفاً دوباره وارد شوید.');
+        return;
+      }
+      showToast(err instanceof Error ? err.message : fallback);
+    },
+    [resetUserState, showToast],
+  );
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -140,59 +169,14 @@ export default function App() {
     }
   }, [isDark]);
 
-  const [mobileBridgeBusy, setMobileBridgeBusy] = useState(false);
-  const [mobileBridgeError, setMobileBridgeError] = useState('');
-  const [mobileDeepLinkUrl, setMobileDeepLinkUrl] = useState('');
-  const isMobileAuthBridge =
-    !isNativeApp() &&
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('mobile_auth') === '1';
-
-  useEffect(() => {
-    if (!isMobileAuthBridge) return;
-    let active = true;
-    setMobileBridgeBusy(true);
-    resolveMobileBridgeRedirect()
-      .then((deepLinkUrl) => {
-        if (!active || !deepLinkUrl) return;
-        setMobileDeepLinkUrl(deepLinkUrl);
-        window.location.href = deepLinkUrl;
-      })
-      .catch((err) => {
-        if (!active) return;
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/unauthorized-domain') {
-          setMobileBridgeError(
-            'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.',
-          );
-        } else {
-          setMobileBridgeError(
-            'تکمیل ورود مستقیم انجام نشد. دوباره روی دکمه ورود بزنید.',
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setMobileBridgeBusy(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isMobileAuthBridge]);
-
-  // Native Android deep-link Google Sign-In callback + hardware back button
+  // Native Android hardware back button handling
   useEffect(() => {
     if (!isNativeApp()) return;
-    const urlHandlePromise = CapacitorApp.addListener('appUrlOpen', async ({ url }) => {
-      try {
-        const signedIn = await completeMobileAuthFromUrl(url);
-        if (signedIn) {
-          showToast('خوش آمدید! حساب شما متصل شد.');
-        }
-      } catch {
-        showToast('تایید ورود با گوگل ناموفق بود. دوباره تلاش کنید.');
-      }
-    });
     const backHandlePromise = CapacitorApp.addListener('backButton', () => {
+      if (authModalOpen) {
+        setAuthModalOpen(false);
+        return;
+      }
       setActiveTab((prev) => {
         if (prev !== 'home') return 'home';
         void CapacitorApp.exitApp();
@@ -200,12 +184,11 @@ export default function App() {
       });
     });
     return () => {
-      void urlHandlePromise.then((h) => h.remove());
       void backHandlePromise.then((h) => h.remove());
     };
-  }, [showToast]);
+  }, [authModalOpen]);
 
-  // Fetch Meta readiness from Express server
+  // Fetch Meta readiness and public app config directly from our VPS server
   useEffect(() => {
     fetch(apiUrl('/api/meta/status'))
       .then((r) => (r.ok ? r.json() : null))
@@ -213,182 +196,13 @@ export default function App() {
         if (data) setMetaStatus(data as MetaStatus);
       })
       .catch(() => {});
+
+    apiFetch<{ appConfig: AppConfig }>('/api/app/config')
+      .then((data) => {
+        if (data?.appConfig) setAppConfig(data.appConfig);
+      })
+      .catch(() => {});
   }, []);
-
-  // Auth listener & profile hydration
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser) {
-        try {
-          const prof = await ensureUserProfile(nextUser);
-          setProfile(prof);
-        } catch {
-          setProfile(null);
-        }
-      } else {
-        setProfile(null);
-        setScheduledStories([]);
-        setSavedIdeas([]);
-        setAutoReplyRules([]);
-        setTasks([]);
-        setSavedPages([]);
-        setDmThreads([]);
-        setMessages([]);
-        setSubscriptionRequests([]);
-        setAppConfig(null);
-        setAdminUsers([]);
-      }
-      setAuthReady(true);
-    });
-    return unsub;
-  }, []);
-
-  // Sync user's private collections + global appConfig when authenticated
-  useEffect(() => {
-    if (!authReady || !user) return;
-    const uid = user.uid;
-
-    const unsubProfile = onSnapshot(
-      doc(db, 'users', uid),
-      (snap) => {
-        if (snap.exists()) setProfile(snap.data() as UserProfile);
-      },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`),
-    );
-
-    const unsubAppConfig = onSnapshot(
-      doc(db, 'appConfig', 'main'),
-      (snap) => {
-        if (snap.exists()) setAppConfig(snap.data() as AppConfig);
-      },
-      (err) => handleFirestoreError(err, OperationType.GET, 'appConfig/main'),
-    );
-
-    const unsubStories = onSnapshot(
-      query(collection(db, `users/${uid}/stories`), orderBy('createdAt', 'desc'), limit(20)),
-      (snap) => setScheduledStories(snap.docs.map((d) => d.data() as ScheduledStory)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/stories`),
-    );
-
-    const unsubIdeas = onSnapshot(
-      query(collection(db, `users/${uid}/ideas`), orderBy('createdAt', 'desc'), limit(30)),
-      (snap) => setSavedIdeas(snap.docs.map((d) => d.data() as SavedIdea)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/ideas`),
-    );
-
-    const unsubRules = onSnapshot(
-      query(collection(db, `users/${uid}/autoReplies`), orderBy('createdAt', 'desc'), limit(30)),
-      (snap) => setAutoReplyRules(snap.docs.map((d) => d.data() as AutoReplyRule)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/autoReplies`),
-    );
-
-    const unsubTasks = onSnapshot(
-      query(collection(db, `users/${uid}/tasks`), limit(40)),
-      (snap) => setTasks(snap.docs.map((d) => d.data() as DailyTask)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`),
-    );
-
-    const unsubPages = onSnapshot(
-      query(collection(db, `users/${uid}/connectedPages`), limit(10)),
-      (snap) => setSavedPages(snap.docs.map((d) => d.data() as ConnectedPage)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/connectedPages`),
-    );
-
-    const unsubDmThreads = onSnapshot(
-      query(collection(db, `users/${uid}/dmThreads`), orderBy('createdAt', 'desc'), limit(40)),
-      (snap) => setDmThreads(snap.docs.map((d) => d.data() as DmThread)),
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/dmThreads`),
-    );
-
-    return () => {
-      unsubProfile();
-      unsubAppConfig();
-      unsubStories();
-      unsubIdeas();
-      unsubRules();
-      unsubTasks();
-      unsubPages();
-      unsubDmThreads();
-    };
-  }, [authReady, user]);
-
-  // Community, Subscription Requests & Admin listeners
-  useEffect(() => {
-    if (!authReady || !user) return;
-
-    if (isAdmin) {
-      const unsubAllMessages = onSnapshot(
-        query(collection(db, 'communityMessages'), orderBy('createdAt', 'desc'), limit(80)),
-        (snap) => setMessages(snap.docs.map((d) => d.data() as CommunityMessage)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'communityMessages'),
-      );
-      const unsubAllUsers = onSnapshot(
-        query(collection(db, 'users'), limit(100)),
-        (snap) => setAdminUsers(snap.docs.map((d) => d.data() as UserProfile)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'users'),
-      );
-      const unsubAllSubReqs = onSnapshot(
-        query(collection(db, 'subscriptionRequests'), orderBy('createdAt', 'desc'), limit(80)),
-        (snap) => setSubscriptionRequests(snap.docs.map((d) => d.data() as SubscriptionRequest)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'subscriptionRequests'),
-      );
-      return () => {
-        unsubAllMessages();
-        unsubAllUsers();
-        unsubAllSubReqs();
-      };
-    }
-
-    const unsubCollab = onSnapshot(
-      query(
-        collection(db, 'communityMessages'),
-        where('channel', '==', 'persian_collab'),
-        where('status', '==', 'active'),
-        limit(40),
-      ),
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as CommunityMessage);
-        setMessages((prev) => {
-          const mine = prev.filter((m) => m.channel === 'support_dm');
-          return [...list, ...mine];
-        });
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'communityMessages'),
-    );
-
-    const unsubMine = onSnapshot(
-      query(
-        collection(db, 'communityMessages'),
-        where('senderId', '==', user.uid),
-        limit(30),
-      ),
-      (snap) => {
-        const mine = snap.docs.map((d) => d.data() as CommunityMessage);
-        setMessages((prev) => {
-          const pub = prev.filter((m) => m.channel === 'persian_collab' && m.senderId !== user.uid);
-          return [...mine, ...pub];
-        });
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'communityMessages'),
-    );
-
-    const unsubMySubReqs = onSnapshot(
-      query(
-        collection(db, 'subscriptionRequests'),
-        where('userId', '==', user.uid),
-        limit(20),
-      ),
-      (snap) => setSubscriptionRequests(snap.docs.map((d) => d.data() as SubscriptionRequest)),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'subscriptionRequests'),
-    );
-
-    return () => {
-      unsubCollab();
-      unsubMine();
-      unsubMySubReqs();
-    };
-  }, [authReady, isAdmin, user]);
 
   const { permission, requestPermission, triggerSystemNotification } = useStoryNotifications(
     scheduledStories,
@@ -398,15 +212,15 @@ export default function App() {
   // Compute remaining Pro days for 3-day expiration notification
   const subscriptionDaysLeft = (() => {
     if (profile?.planTier !== 'pro' || !profile.subscriptionExpiresAt) return null;
-    const ms = new Date(profile.subscriptionExpiresAt).getTime();
+    const ms = new Date(String(profile.subscriptionExpiresAt)).getTime();
     if (Number.isNaN(ms)) return null;
     return Math.ceil((ms - Date.now()) / 86_400_000);
   })();
 
   useEffect(() => {
-    if (!user || subscriptionDaysLeft === null || subscriptionDaysLeft > 3) return;
+    if (!profile || subscriptionDaysLeft === null || subscriptionDaysLeft > 3) return;
     const todayISO = new Date().toISOString().slice(0, 10);
-    const alertKey = `instaclub_sub_warn_${user.uid}_${todayISO}`;
+    const alertKey = `instaclub_sub_warn_${profile.uid}_${todayISO}`;
     try {
       if (window.localStorage.getItem(alertKey)) return;
       window.localStorage.setItem(alertKey, '1');
@@ -422,7 +236,7 @@ export default function App() {
         ? 'برای حفظ دسترسی کامل به تیم ایجنت‌ها و ابزارهای حرفه‌ای، اشتراک خود را تمدید کنید.'
         : 'تا ۳ روز آینده اعتبار اشتراک حرفه‌ای شما تمام می‌شود. همین حالا تمدید کنید تا وقفه‌ای پیش نیاید.';
     void triggerSystemNotification(title, body);
-  }, [user, subscriptionDaysLeft, triggerSystemNotification]);
+  }, [profile, subscriptionDaysLeft, triggerSystemNotification]);
 
   // Auto-hydrate auditResult from savedPages on return (zero re-entry needed)
   useEffect(() => {
@@ -460,128 +274,89 @@ export default function App() {
 
   const persistConnectedPage = useCallback(
     async (
-      uid: string,
       parsed: InstagramAuditResult,
       niche: string,
       manualBio: string,
       platform: SocialPlatform,
     ) => {
-      const userRef = doc(db, 'users', uid);
-      const handleField =
-        platform === 'eitaa'
-          ? { eitaaHandle: parsed.handle }
-          : platform === 'rubika'
-            ? { rubikaHandle: parsed.handle }
-            : platform === 'bale'
-              ? { baleHandle: parsed.handle }
-              : { instagramHandle: parsed.handle, instagramConnected: true };
-
-      const followers = Math.max(0, Math.round(parsed.snapshot.followers ?? 0));
-      const following = Math.max(0, Math.round(parsed.snapshot.following ?? 0));
-      const postsCount = Math.max(0, Math.round(parsed.snapshot.postsCount ?? 0));
-      const reachScore = Math.min(100, Math.max(0, Math.round(parsed.audit.reachScore ?? 70)));
-      const resolvedNiche = (niche || parsed.audit.inferredNiche || profile?.niche || 'عمومی').slice(0, 200);
-      const resolvedBio = (parsed.snapshot.bioSnippet || manualBio || '').slice(0, 600);
-      const nowIso = new Date().toISOString();
-
-      try {
-        await updateDoc(userRef, {
-          ...handleField,
-          niche: resolvedNiche,
-          instagramStats: {
-            followers,
-            following,
-            postsCount,
-            reachScore,
-            bio: resolvedBio.slice(0, 380),
-            lastAnalyzedAt: nowIso,
-          },
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
-      }
-
-      const pageRef = doc(db, `users/${uid}/connectedPages`, platform);
-      try {
-        const existingSnap = await getDoc(pageRef);
-        const commonFields = {
-          handle: parsed.handle.slice(0, 64),
-          niche: resolvedNiche,
-          title: (parsed.snapshot.title || `@${parsed.handle}`).slice(0, 140),
-          bio: resolvedBio,
-          avatarUrl: (parsed.snapshot.avatarUrl || '').slice(0, 500),
-          followers,
-          following,
-          postsCount,
-          reachScore,
-          bioScore: Math.min(100, Math.max(0, Math.round(parsed.audit.bioScore ?? 70))),
-          hookScore: Math.min(100, Math.max(0, Math.round(parsed.audit.hookScore ?? 70))),
-          consistencyScore: Math.min(100, Math.max(0, Math.round(parsed.audit.consistencyScore ?? 70))),
-          summary: (parsed.audit.summary || '').slice(0, 2000),
-          urgentFixes: (parsed.audit.urgentFixes || []).slice(0, 6).map((x) => String(x).slice(0, 200)),
-          fetchNote: (parsed.snapshot.fetchNote || '').slice(0, 400),
-          lastAnalyzedAt: nowIso,
-          updatedAt: serverTimestamp(),
-        };
-        if (existingSnap.exists()) {
-          await updateDoc(pageRef, commonFields);
-        } else {
-          await setDoc(pageRef, {
-            id: platform,
-            userId: uid,
+      const data = await apiFetch<{ user: UserProfile; savedPages: ConnectedPage[] }>(
+        '/api/pages/save',
+        {
+          method: 'POST',
+          body: JSON.stringify({
             platform,
-            ...commonFields,
-            createdAt: serverTimestamp(),
-          });
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/connectedPages/${platform}`);
-      }
+            handle: parsed.handle,
+            niche: niche || parsed.audit.inferredNiche || profile?.niche || 'عمومی',
+            title: parsed.snapshot.title || `@${parsed.handle}`,
+            bio: parsed.snapshot.bioSnippet || manualBio || '',
+            avatarUrl: parsed.snapshot.avatarUrl || '',
+            followers: parsed.snapshot.followers ?? 0,
+            following: parsed.snapshot.following ?? 0,
+            postsCount: parsed.snapshot.postsCount ?? 0,
+            reachScore: parsed.audit.reachScore ?? 70,
+            bioScore: parsed.audit.bioScore ?? 70,
+            hookScore: parsed.audit.hookScore ?? 70,
+            consistencyScore: parsed.audit.consistencyScore ?? 70,
+            summary: parsed.audit.summary || '',
+            urgentFixes: parsed.audit.urgentFixes || [],
+            fetchNote: parsed.snapshot.fetchNote || '',
+          }),
+        },
+      );
+      if (data?.user) setProfile(data.user);
+      if (Array.isArray(data?.savedPages)) setSavedPages(data.savedPages);
     },
     [profile?.niche],
   );
 
-  // Flush any page connected before Google sign-in once user logs in or buys subscription
-  useEffect(() => {
-    if (!authReady || !user) return;
-    try {
-      const raw = window.localStorage.getItem(PENDING_PAGE_STORAGE_KEY);
-      if (!raw) return;
-      const draft = JSON.parse(raw) as {
-        parsed: InstagramAuditResult;
-        niche: string;
-        manualBio: string;
-        platform: SocialPlatform;
-      };
-      window.localStorage.removeItem(PENDING_PAGE_STORAGE_KEY);
-      if (draft?.parsed?.handle) {
-        void persistConnectedPage(
-          user.uid,
-          draft.parsed,
-          draft.niche || '',
-          draft.manualBio || '',
-          draft.platform || 'instagram',
-        );
-      }
-    } catch {
-      // ignore invalid storage payload
-    }
-  }, [authReady, user, persistConnectedPage]);
+  const handleAuthenticated = useCallback(
+    (payload: unknown) => {
+      const data = payload as BootstrapPayload;
+      hydrateBootstrap(data);
+      showToast('خوش آمدید! حساب شما با موفقیت متصل شد.');
 
-  const requireSignedIn = async (): Promise<User | null> => {
-    if (user) return user;
-    try {
-      const signedIn = await signInWithGoogle();
-      if (signedIn) {
-        showToast('خوش آمدید! حساب شما متصل شد.');
+      // Flush any page connected before login
+      try {
+        const raw = window.localStorage.getItem(PENDING_PAGE_STORAGE_KEY);
+        if (!raw) return;
+        const draft = JSON.parse(raw) as {
+          parsed: InstagramAuditResult;
+          niche: string;
+          manualBio: string;
+          platform: SocialPlatform;
+        };
+        window.localStorage.removeItem(PENDING_PAGE_STORAGE_KEY);
+        if (draft?.parsed?.handle) {
+          void persistConnectedPage(
+            draft.parsed,
+            draft.niche || '',
+            draft.manualBio || '',
+            draft.platform || 'instagram',
+          ).catch(() => {});
+        }
+      } catch {
+        // ignore invalid storage payload
       }
-      return signedIn;
+    },
+    [hydrateBootstrap, persistConnectedPage, showToast],
+  );
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      showToast('برای ذخیره و همگام‌سازی، لطفاً ورود با گوگل را تایید کنید.');
-      return null;
+      // ignore logout network errors
     }
-  };
+    clearAuthToken();
+    resetUserState();
+    showToast('از حساب کاربری خارج شدید.');
+  }, [resetUserState, showToast]);
+
+  const requireSignedIn = useCallback((): boolean => {
+    if (profile) return true;
+    setAuthModalOpen(true);
+    return false;
+  }, [profile]);
 
   const handleConnectPlatform = async (
     handleOrUrl: string,
@@ -611,8 +386,8 @@ export default function App() {
               ? 'بله'
               : 'اینستاگرام';
 
-      if (user) {
-        await persistConnectedPage(user.uid, parsed, niche, manualBio, platform);
+      if (profile) {
+        await persistConnectedPage(parsed, niche, manualBio, platform);
         showToast(`پیج @${parsed.handle} (${platformLabel}) ذخیره همیشگی و آنالیز شد.`);
       } else {
         try {
@@ -623,10 +398,10 @@ export default function App() {
         } catch {
           // ignore
         }
-        showToast(`پیج @${parsed.handle} آنالیز شد. برای ذخیره دائمی وارد حساب گوگل شوید.`);
+        showToast(`پیج @${parsed.handle} آنالیز شد. برای ذخیره دائمی وارد حساب شوید.`);
       }
-    } catch {
-      showToast('خطا در اتصال به سرور آنالیز');
+    } catch (err) {
+      handleApiError(err, 'خطا در اتصال به سرور آنالیز');
     }
   };
 
@@ -636,24 +411,18 @@ export default function App() {
     customerHandle: string;
     lastMessage: string;
   }) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `dm_${Date.now()}`;
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, `users/${activeUser.uid}/dmThreads`, id), {
-        id,
-        userId: activeUser.uid,
-        platform: payload.platform,
-        customerName: payload.customerName.slice(0, 100),
-        customerHandle: payload.customerHandle.slice(0, 64),
-        lastMessage: payload.lastMessage.slice(0, 1200),
-        status: 'unread',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ thread: DmThread }>('/api/dm-threads', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
-      showToast('پیام مشتری در صندوق پیگیری ذخیره شد.');
+      if (data?.thread) {
+        setDmThreads((prev) => [data.thread, ...prev]);
+        showToast('پیام مشتری در صندوق پیگیری ذخیره شد.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${activeUser.uid}/dmThreads/${id}`);
+      handleApiError(err, 'خطا در ذخیره پیام مشتری');
     }
   };
 
@@ -661,37 +430,42 @@ export default function App() {
     thread: DmThread,
     patch: Partial<Pick<DmThread, 'aiSuggestedReply' | 'status'>>,
   ) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await updateDoc(doc(db, `users/${user.uid}/dmThreads`, thread.id), {
-        ...patch,
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ thread: DmThread }>(`/api/dm-threads/${thread.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
       });
+      if (data?.thread) {
+        setDmThreads((prev) => prev.map((t) => (t.id === thread.id ? data.thread : t)));
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/dmThreads/${thread.id}`);
+      handleApiError(err, 'خطا در به‌روزرسانی پیام');
     }
   };
 
   const handleDeleteDmThread = async (id: string) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await deleteDoc(doc(db, `users/${user.uid}/dmThreads`, id));
+      await apiFetch(`/api/dm-threads/${id}`, { method: 'DELETE' });
+      setDmThreads((prev) => prev.filter((t) => t.id !== id));
       showToast('پیام از صندوق حذف شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/dmThreads/${id}`);
+      handleApiError(err, 'خطا در حذف پیام');
     }
   };
 
   const handleSelectEnergy = async (level: number) => {
     setProfile((prev) => (prev ? { ...prev, dailyEnergy: level } : prev));
-    if (!user) return;
+    if (!profile) return;
     try {
-      await updateDoc(doc(db, 'users', user.uid), {
-        dailyEnergy: level,
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ user: UserProfile }>('/api/user/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ dailyEnergy: level }),
       });
+      if (data?.user) setProfile(data.user);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+      handleApiError(err, 'خطا در ذخیره انرژی روزانه');
     }
   };
 
@@ -704,28 +478,19 @@ export default function App() {
     canvasDataUrl: string;
     aspectRatio: '9:16' | '4:5' | '1:1';
   }) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `st_${Date.now()}`;
-    const storyDoc: ScheduledStory = {
-      id,
-      userId: activeUser.uid,
-      title: payload.title.slice(0, 140),
-      captionText: payload.captionText.slice(0, 1000),
-      scheduledDate: payload.scheduledDate,
-      scheduledTime: payload.scheduledTime,
-      status: payload.status,
-      canvasDataUrl: payload.canvasDataUrl.slice(0, 390000),
-      aspectRatio: payload.aspectRatio,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, `users/${activeUser.uid}/stories`, id), storyDoc);
-      showToast(`استوری برای ساعت ${payload.scheduledTime} در صف ۵ تایی ذخیره شد.`);
-      setActiveTab('plan');
+      const data = await apiFetch<{ story: ScheduledStory }>('/api/stories', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (data?.story) {
+        setScheduledStories((prev) => [data.story, ...prev]);
+        showToast(`استوری برای ساعت ${payload.scheduledTime} در صف ۵ تایی ذخیره شد.`);
+        setActiveTab('plan');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${activeUser.uid}/stories/${id}`);
+      handleApiError(err, 'خطا در ذخیره استوری');
     }
   };
 
@@ -735,33 +500,29 @@ export default function App() {
     content: string;
     sourceAgent: string;
   }) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `id_${Date.now()}`;
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, `users/${activeUser.uid}/ideas`, id), {
-        id,
-        userId: activeUser.uid,
-        kind: idea.kind,
-        title: idea.title.slice(0, 140),
-        content: idea.content.slice(0, 4900),
-        sourceAgent: idea.sourceAgent.slice(0, 80),
-        niche: (profile?.niche || '').slice(0, 200),
-        createdAt: serverTimestamp(),
+      const data = await apiFetch<{ idea: SavedIdea }>('/api/ideas', {
+        method: 'POST',
+        body: JSON.stringify(idea),
       });
-      showToast('در بانک ایده‌ها ذخیره شد.');
+      if (data?.idea) {
+        setSavedIdeas((prev) => [data.idea, ...prev]);
+        showToast('در بانک ایده‌ها ذخیره شد.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${activeUser.uid}/ideas/${id}`);
+      handleApiError(err, 'خطا در ذخیره ایده');
     }
   };
 
   const handleDeleteIdea = async (id: string) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await deleteDoc(doc(db, `users/${user.uid}/ideas`, id));
+      await apiFetch(`/api/ideas/${id}`, { method: 'DELETE' });
+      setSavedIdeas((prev) => prev.filter((i) => i.id !== id));
       showToast('ایده حذف شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/ideas/${id}`);
+      handleApiError(err, 'خطا در حذف ایده');
     }
   };
 
@@ -772,54 +533,59 @@ export default function App() {
     tone: 'friendly' | 'sales' | 'professional';
     autoSendEnabled: boolean;
   }) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `ar_${Date.now()}`;
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, `users/${activeUser.uid}/autoReplies`, id), {
-        id,
-        userId: activeUser.uid,
-        ...rule,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ rule: AutoReplyRule }>('/api/auto-replies', {
+        method: 'POST',
+        body: JSON.stringify(rule),
       });
-      showToast('پاسخ خودکار ذخیره شد.');
+      if (data?.rule) {
+        setAutoReplyRules((prev) => [data.rule, ...prev]);
+        showToast('پاسخ خودکار ذخیره شد.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${activeUser.uid}/autoReplies/${id}`);
+      handleApiError(err, 'خطا در ذخیره پاسخ خودکار');
     }
   };
 
   const handleToggleAutoReply = async (rule: AutoReplyRule) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await updateDoc(doc(db, `users/${user.uid}/autoReplies`, rule.id), {
-        autoSendEnabled: !rule.autoSendEnabled,
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ rule: AutoReplyRule }>(`/api/auto-replies/${rule.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ autoSendEnabled: !rule.autoSendEnabled }),
       });
+      if (data?.rule) {
+        setAutoReplyRules((prev) => prev.map((r) => (r.id === rule.id ? data.rule : r)));
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/autoReplies/${rule.id}`);
+      handleApiError(err, 'خطا در تغییر وضعیت پاسخ خودکار');
     }
   };
 
   const handleDeleteAutoReply = async (id: string) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await deleteDoc(doc(db, `users/${user.uid}/autoReplies`, id));
+      await apiFetch(`/api/auto-replies/${id}`, { method: 'DELETE' });
+      setAutoReplyRules((prev) => prev.filter((r) => r.id !== id));
       showToast('حذف شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/autoReplies/${id}`);
+      handleApiError(err, 'خطا در حذف پاسخ خودکار');
     }
   };
 
   const handleToggleTask = async (task: DailyTask) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await updateDoc(doc(db, `users/${user.uid}/tasks`, task.id), {
-        completed: !task.completed,
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ task: DailyTask }>(`/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ completed: !task.completed }),
       });
+      if (data?.task) {
+        setTasks((prev) => prev.map((t) => (t.id === task.id ? data.task : t)));
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/tasks/${task.id}`);
+      handleApiError(err, 'خطا در به‌روزرسانی تمرین');
     }
   };
 
@@ -827,37 +593,22 @@ export default function App() {
     dayKey: string,
     items: { title: string; subtitle: string; category: 'algorithm' | 'content' | 'engagement' }[],
   ) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
+    if (!requireSignedIn()) return;
     try {
-      const existingSnap = await getDocs(
-        query(collection(db, `users/${activeUser.uid}/tasks`), where('dayKey', '==', dayKey), limit(20)),
-      );
-      for (const d of existingSnap.docs) {
-        await deleteDoc(d.ref);
-      }
-      for (let i = 0; i < items.length; i++) {
-        const id = `tsk_${Date.now()}_${i}`;
-        await setDoc(doc(db, `users/${activeUser.uid}/tasks`, id), {
-          id,
-          userId: activeUser.uid,
-          dayKey,
-          title: items[i].title.slice(0, 200),
-          subtitle: items[i].subtitle.slice(0, 300),
-          category: items[i].category,
-          completed: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      const data = await apiFetch<{ tasks: DailyTask[] }>(`/api/tasks/${dayKey}`, {
+        method: 'PUT',
+        body: JSON.stringify({ items }),
+      });
+      if (Array.isArray(data?.tasks)) setTasks(data.tasks);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${activeUser.uid}/tasks`);
+      handleApiError(err, 'خطا در ذخیره تمرین‌های روزانه');
     }
   };
 
   const handleAddTasksFromCouncil = async (
     items: { title: string; subtitle: string; category: string }[],
   ) => {
+    if (!requireSignedIn()) return;
     await handleReplaceAlgorithmTasks(
       'sat',
       items.map((it) => ({
@@ -872,54 +623,45 @@ export default function App() {
   };
 
   const handleMarkStoryPublished = async (story: ScheduledStory) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await updateDoc(doc(db, `users/${user.uid}/stories`, story.id), {
-        status: 'published',
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ story: ScheduledStory }>(`/api/stories/${story.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'published' }),
       });
-      showToast('وضعیت استوری به «منتشر شد» تغییر کرد.');
+      if (data?.story) {
+        setScheduledStories((prev) => prev.map((s) => (s.id === story.id ? data.story : s)));
+        showToast('وضعیت استوری به «منتشر شد» تغییر کرد.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/stories/${story.id}`);
+      handleApiError(err, 'خطا در تغییر وضعیت استوری');
     }
   };
 
   const handleDeleteStory = async (id: string) => {
-    if (!user) return;
+    if (!profile) return;
     try {
-      await deleteDoc(doc(db, `users/${user.uid}/stories`, id));
+      await apiFetch(`/api/stories/${id}`, { method: 'DELETE' });
+      setScheduledStories((prev) => prev.filter((s) => s.id !== id));
       showToast('استوری از صف حذف شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/stories/${id}`);
+      handleApiError(err, 'خطا در حذف استوری');
     }
   };
 
   const handleSendMessage = async (channel: 'persian_collab' | 'support_dm', text: string) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `msg_${Date.now()}`;
-    const primaryHandle =
-      profile?.instagramHandle ||
-      profile?.eitaaHandle ||
-      profile?.rubikaHandle ||
-      profile?.baleHandle ||
-      '';
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, 'communityMessages', id), {
-        id,
-        senderId: activeUser.uid,
-        senderName: (profile?.displayName || activeUser.displayName || 'کاربر').slice(0, 100),
-        senderHandle: primaryHandle.slice(0, 64),
-        recipientId: channel === 'support_dm' ? 'support' : 'club_feed',
-        channel,
-        text: text.slice(0, 1200),
-        flagged: false,
-        status: 'active',
-        createdAt: serverTimestamp(),
+      const data = await apiFetch<{ message: CommunityMessage }>('/api/messages', {
+        method: 'POST',
+        body: JSON.stringify({ channel, text }),
       });
-      showToast('پیام ارسال شد.');
+      if (data?.message) {
+        setMessages((prev) => [data.message, ...prev]);
+        showToast('پیام ارسال شد.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `communityMessages/${id}`);
+      handleApiError(err, 'خطا در ارسال پیام');
     }
   };
 
@@ -928,32 +670,21 @@ export default function App() {
     amountToman: number;
     trackingCode: string;
   }) => {
-    const activeUser = await requireSignedIn();
-    if (!activeUser) return;
-    const id = `sub_${Date.now()}`;
-    const primaryHandle =
-      profile?.instagramHandle ||
-      profile?.eitaaHandle ||
-      profile?.rubikaHandle ||
-      profile?.baleHandle ||
-      '';
+    if (!requireSignedIn()) return;
     try {
-      await setDoc(doc(db, 'subscriptionRequests', id), {
-        id,
-        userId: activeUser.uid,
-        userEmail: (profile?.email || activeUser.email || `${activeUser.uid}@instaclub.local`).slice(0, 200),
-        userName: (profile?.displayName || activeUser.displayName || 'کاربر اینستا کلاب').slice(0, 100),
-        instagramHandle: primaryHandle.slice(0, 64),
-        requestedPlan: payload.requestedPlan,
-        amountToman: Math.max(0, Math.round(payload.amountToman)),
-        trackingCode: payload.trackingCode.slice(0, 120),
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      showToast('درخواست اشتراک ثبت شد و برای تایید مدیریت ارسال گردید.');
+      const data = await apiFetch<{ subscriptionRequest: SubscriptionRequest }>(
+        '/api/subscription-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+      if (data?.subscriptionRequest) {
+        setSubscriptionRequests((prev) => [data.subscriptionRequest, ...prev]);
+        showToast('درخواست اشتراک ثبت شد و برای تایید مدیریت ارسال گردید.');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `subscriptionRequests/${id}`);
+      handleApiError(err, 'خطا در ثبت درخواست اشتراک');
     }
   };
 
@@ -964,42 +695,20 @@ export default function App() {
     recordAmountToman = 0,
   ) => {
     if (!isAdmin) return;
-    const expiresAt =
-      planTier === 'pro'
-        ? new Date(Date.now() + Math.max(1, durationDays) * 86_400_000).toISOString()
-        : '';
     try {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
-        planTier,
-        subscriptionExpiresAt: expiresAt,
-        subscriptionNote:
-          planTier === 'pro' ? `فعال‌سازی ${durationDays} روزه توسط مدیریت` : 'تغییر به پلن رایگان',
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{
+        user: UserProfile;
+        subscriptionRequests: SubscriptionRequest[];
+      }>(`/api/admin/users/${targetUser.uid}/plan`, {
+        method: 'PATCH',
+        body: JSON.stringify({ planTier, durationDays, recordAmountToman }),
       });
-      if (planTier === 'pro' && recordAmountToman >= 0) {
-        const requestedPlan: SubscriptionPlanId =
-          durationDays >= 300 ? 'pro_1y' : durationDays >= 80 ? 'pro_3m' : 'pro_1m';
-        const reqId = `adm_${Date.now()}`;
-        await setDoc(doc(db, 'subscriptionRequests', reqId), {
-          id: reqId,
-          userId: targetUser.uid,
-          userEmail: (targetUser.email || `${targetUser.uid}@instaclub.local`).slice(0, 200),
-          userName: (targetUser.displayName || 'کاربر').slice(0, 100),
-          instagramHandle: (
-            targetUser.instagramHandle ||
-            targetUser.eitaaHandle ||
-            targetUser.rubikaHandle ||
-            targetUser.baleHandle ||
-            ''
-          ).slice(0, 64),
-          requestedPlan,
-          amountToman: Math.max(0, Math.round(recordAmountToman)),
-          trackingCode: `اعطای دستی مدیر (${durationDays} روز)`,
-          status: 'approved',
-          adminNote: 'ثبت مستقیم در پنل مدیریت و حسابداری',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      if (data?.user) {
+        setAdminUsers((prev) => prev.map((u) => (u.uid === targetUser.uid ? data.user : u)));
+        if (profile?.uid === targetUser.uid) setProfile(data.user);
+      }
+      if (Array.isArray(data?.subscriptionRequests)) {
+        setSubscriptionRequests(data.subscriptionRequests);
       }
       showToast(
         planTier === 'pro'
@@ -1007,7 +716,7 @@ export default function App() {
           : `اشتراک ${targetUser.displayName} به رایگان تغییر کرد.`,
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+      handleApiError(err, 'خطا در تغییر پلن کاربر');
     }
   };
 
@@ -1017,25 +726,27 @@ export default function App() {
     adminNote: string,
   ) => {
     if (!isAdmin) return;
-    const days = req.requestedPlan === 'pro_1y' ? 365 : req.requestedPlan === 'pro_3m' ? 90 : 30;
     try {
-      await updateDoc(doc(db, 'subscriptionRequests', req.id), {
-        status: approve ? 'approved' : 'rejected',
-        adminNote: adminNote.slice(0, 300),
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{
+        subscriptionRequest: SubscriptionRequest;
+        adminUsers: UserProfile[];
+      }>(`/api/admin/subscription-requests/${req.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ approve, adminNote }),
       });
-      if (approve) {
-        const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
-        await updateDoc(doc(db, 'users', req.userId), {
-          planTier: 'pro',
-          subscriptionExpiresAt: expiresAt,
-          subscriptionNote: `تایید فیش (${req.trackingCode})`.slice(0, 200),
-          updatedAt: serverTimestamp(),
-        });
+      if (data?.subscriptionRequest) {
+        setSubscriptionRequests((prev) =>
+          prev.map((r) => (r.id === req.id ? data.subscriptionRequest : r)),
+        );
+      }
+      if (Array.isArray(data?.adminUsers)) {
+        setAdminUsers(data.adminUsers);
+        const selfUpdated = data.adminUsers.find((u) => u.uid === profile?.uid);
+        if (selfUpdated) setProfile(selfUpdated);
       }
       showToast(approve ? 'درخواست تایید و اشتراک Pro فعال شد.' : 'درخواست اشتراک رد شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `subscriptionRequests/${req.id}`);
+      handleApiError(err, 'خطا در بررسی درخواست اشتراک');
     }
   };
 
@@ -1052,36 +763,52 @@ export default function App() {
   }) => {
     if (!isAdmin) return;
     try {
-      await setDoc(doc(db, 'appConfig', 'main'), {
-        id: 'main',
-        dailyAlgorithmTip: nextConfig.dailyAlgorithmTip.slice(0, 1000),
-        announcement: nextConfig.announcement.slice(0, 400),
-        proMonthlyPrice: Math.max(0, Math.round(nextConfig.proMonthlyPrice)),
-        proQuarterlyPrice: Math.max(0, Math.round(nextConfig.proQuarterlyPrice)),
-        proYearlyPrice: Math.max(0, Math.round(nextConfig.proYearlyPrice)),
-        paymentCardNumber: nextConfig.paymentCardNumber.slice(0, 64),
-        paymentCardOwner: nextConfig.paymentCardOwner.slice(0, 120),
-        paymentLink: nextConfig.paymentLink.slice(0, 300),
-        supportContact: nextConfig.supportContact.slice(0, 120),
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ appConfig: AppConfig }>('/api/admin/app-config', {
+        method: 'PUT',
+        body: JSON.stringify(nextConfig),
       });
+      if (data?.appConfig) setAppConfig(data.appConfig);
       showToast('تنظیمات سایت و اشتراک با موفقیت ذخیره شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'appConfig/main');
+      handleApiError(err, 'خطا در ذخیره تنظیمات سایت');
     }
+  };
+
+  const handleAdminUpdateCredentials = async (payload: {
+    currentPassword: string;
+    newEmail?: string;
+    newPassword?: string;
+  }) => {
+    if (!isAdmin) return;
+    const data = await apiFetch<{
+      token: string;
+      user: UserProfile;
+      adminEmail: string;
+    }>('/api/admin/credentials', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    if (data?.token) setAuthToken(data.token);
+    if (data?.user) {
+      setProfile(data.user);
+      setAdminUsers((prev) => prev.map((u) => (u.uid === data.user.uid ? data.user : u)));
+    }
+    showToast('اطلاعات ورود مدیریت با موفقیت تغییر کرد و نشست‌های قدیمی بسته شدند.');
   };
 
   const handleAdminToggleBan = async (targetUser: UserProfile, ban: boolean, reason: string) => {
     if (!isAdmin) return;
     try {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
-        status: ban ? 'banned' : 'active',
-        banReason: ban ? reason.slice(0, 300) : '',
-        updatedAt: serverTimestamp(),
+      const data = await apiFetch<{ user: UserProfile }>(`/api/admin/users/${targetUser.uid}/ban`, {
+        method: 'PATCH',
+        body: JSON.stringify({ ban, reason }),
       });
+      if (data?.user) {
+        setAdminUsers((prev) => prev.map((u) => (u.uid === targetUser.uid ? data.user : u)));
+      }
       showToast(ban ? `پیج ${targetUser.displayName} مسدود و اخراج شد.` : 'مسدودیت برداشته شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+      handleApiError(err, 'خطا در تغییر وضعیت مسدودیت');
     }
   };
 
@@ -1092,108 +819,18 @@ export default function App() {
   ) => {
     if (!isAdmin) return;
     try {
-      await updateDoc(doc(db, 'communityMessages', msg.id), {
-        flagged: flag,
-        status: remove ? 'removed' : msg.status,
-        flagReason: flag ? 'بررسی ضدکلاهبرداری مدیر' : '',
+      const data = await apiFetch<{ message: CommunityMessage }>(`/api/admin/messages/${msg.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ flag, remove }),
       });
+      if (data?.message) {
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? data.message : m)));
+      }
       showToast(remove ? 'پیام حذف شد.' : flag ? 'پیام علامت‌گذاری شد.' : 'هشدار برداشته شد.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `communityMessages/${msg.id}`);
+      handleApiError(err, 'خطا در بررسی پیام');
     }
   };
-
-  if (isMobileAuthBridge) {
-    const formatAuthErr = (err: unknown): string => {
-      const code = (err as { code?: string })?.code || '';
-      const msg = err instanceof Error ? err.message : String(err || '');
-      if (code === 'auth/unauthorized-domain') {
-        return 'دامنه insta.dokanoapp.ir باید در Firebase → Authentication → Authorized domains اضافه شود.';
-      }
-      return `ورود ناموفق بود${code ? ` (${code})` : ''}${msg ? `: ${msg}` : ''}`;
-    };
-    const startMobileBridgeRedirect = async () => {
-      setMobileBridgeBusy(true);
-      setMobileBridgeError('');
-      try {
-        await startGoogleRedirectForMobileBridge();
-      } catch (err) {
-        setMobileBridgeError(formatAuthErr(err));
-        setMobileBridgeBusy(false);
-      }
-    };
-    const startMobileBridgePopup = async () => {
-      setMobileBridgeBusy(true);
-      setMobileBridgeError('');
-      try {
-        const deepLinkUrl = await triggerGooglePopupForMobileBridge();
-        setMobileDeepLinkUrl(deepLinkUrl);
-        window.location.href = deepLinkUrl;
-      } catch (err) {
-        setMobileBridgeError(formatAuthErr(err));
-      } finally {
-        setMobileBridgeBusy(false);
-      }
-    };
-    return (
-      <div
-        dir="rtl"
-        className="min-h-dvh flex items-center justify-center bg-[#07080D] text-[#F4F5F8] p-6"
-      >
-        <div className="max-w-sm w-full rounded-2xl surface-card p-6 text-center space-y-4">
-          <img
-            src="/pwa-192x192.png"
-            alt="اینستا کلاب"
-            className="w-16 h-16 rounded-2xl mx-auto object-cover"
-          />
-          <h1 className="text-lg font-extrabold">ورود امن به اپلیکیشن اینستا کلاب</h1>
-          {mobileDeepLinkUrl ? (
-            <>
-              <p className="text-xs text-emerald-400 leading-relaxed font-semibold">
-                حساب گوگل شما تایید شد! اگر به صورت خودکار به اپلیکیشن برنگشتید، دکمه زیر را لمس کنید.
-              </p>
-              <a
-                href={mobileDeepLinkUrl}
-                className="btn-primary block w-full py-3 rounded-xl text-sm font-bold"
-              >
-                بازگشت به اپلیکیشن اینستا کلاب
-              </a>
-            </>
-          ) : (
-            <>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                برای تایید حساب گوگل و بازگشت خودکار به اپلیکیشن نصبی، دکمه زیر را لمس کنید.
-              </p>
-              {mobileBridgeError && (
-                <p
-                  dir="ltr"
-                  className="text-[11px] text-rose-400 leading-relaxed break-words rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5"
-                >
-                  {mobileBridgeError}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={mobileBridgeBusy}
-                onClick={() => void startMobileBridgeRedirect()}
-                className="btn-primary w-full py-3 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60"
-              >
-                {mobileBridgeBusy ? 'در حال اتصال به گوگل...' : 'تایید حساب گوگل و ورود'}
-              </button>
-              <button
-                type="button"
-                disabled={mobileBridgeBusy}
-                onClick={() => void startMobileBridgePopup()}
-                className="w-full py-2.5 rounded-xl surface-recessed text-xs font-semibold text-slate-300 cursor-pointer disabled:opacity-60"
-              >
-                روش جایگزین (پنجره بازشو)
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   // Banned user lockout screen
   if (profile?.status === 'banned') {
@@ -1210,7 +847,7 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={() => void signOutAccount()}
+            onClick={() => void handleSignOut()}
             className="w-full py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold cursor-pointer"
           >
             خروج از حساب
@@ -1276,18 +913,18 @@ export default function App() {
               </button>
             )}
             <PWAInstallButton />
-            {user ? (
+            {profile ? (
               <button
                 type="button"
                 onClick={() => openClubSection('subscription')}
                 className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl surface-recessed text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer max-w-[140px]"
               >
-                {profile?.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C] shrink-0" />}
+                {profile.planTier === 'pro' && <Crown className="w-3.5 h-3.5 text-[#FF3E6C] shrink-0" />}
                 <span className="truncate">
-                  {profile?.instagramHandle ||
-                  profile?.eitaaHandle ||
-                  profile?.rubikaHandle ||
-                  profile?.baleHandle
+                  {profile.instagramHandle ||
+                  profile.eitaaHandle ||
+                  profile.rubikaHandle ||
+                  profile.baleHandle
                     ? `@${
                         profile.instagramHandle ||
                         profile.eitaaHandle ||
@@ -1300,10 +937,10 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => void requireSignedIn()}
+                onClick={() => setAuthModalOpen(true)}
                 className="btn-tactile px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                ورود با گوگل
+                ورود / ثبت‌نام
               </button>
             )}
           </div>
@@ -1353,164 +990,165 @@ export default function App() {
         )}
 
         <div key={activeTab} className="tab-stage">
-        {activeTab === 'home' && (
-          <HomeView
-            profile={profile}
-            isAdmin={isAdmin}
-            scheduledStories={scheduledStories}
-            savedPagesCount={savedPages.length}
-            pendingDmCount={pendingDmCount}
-            completedTasksCount={completedTasksCount}
-            totalTasksCount={tasks.length}
-            auditResult={auditResult}
-            onConnectPlatform={handleConnectPlatform}
-            onSelectEnergy={handleSelectEnergy}
-            onNavigate={setActiveTab}
-            onOpenClubSection={openClubSection}
-            onOpenVideoStudio={() => {
-              setStudioMode('video');
-              setActiveTab('story');
-            }}
-            onSendSlidesToStoryStudio={(slides) => {
-              setIncomingDrafts(slides);
-              setStudioMode('story');
-              setActiveTab('story');
-            }}
-          />
-        )}
+          {activeTab === 'home' && (
+            <HomeView
+              profile={profile}
+              isAdmin={isAdmin}
+              scheduledStories={scheduledStories}
+              savedPagesCount={savedPages.length}
+              pendingDmCount={pendingDmCount}
+              completedTasksCount={completedTasksCount}
+              totalTasksCount={tasks.length}
+              auditResult={auditResult}
+              onConnectPlatform={handleConnectPlatform}
+              onSelectEnergy={handleSelectEnergy}
+              onNavigate={setActiveTab}
+              onOpenClubSection={openClubSection}
+              onOpenVideoStudio={() => {
+                setStudioMode('video');
+                setActiveTab('story');
+              }}
+              onSendSlidesToStoryStudio={(slides) => {
+                setIncomingDrafts(slides);
+                setStudioMode('story');
+                setActiveTab('story');
+              }}
+            />
+          )}
 
-        {activeTab === 'mypage' && (
-          <MyPageView
-            profile={profile}
-            savedPages={savedPages}
-            dmThreads={dmThreads}
-            scheduledStories={scheduledStories}
-            savedIdeas={savedIdeas}
-            metaStatus={metaStatus}
-            onRefreshPage={handleConnectPlatform}
-            onAddDmThread={handleAddDmThread}
-            onUpdateDmThread={handleUpdateDmThread}
-            onDeleteDmThread={handleDeleteDmThread}
-            onNavigate={setActiveTab}
-            onToast={showToast}
-          />
-        )}
+          {activeTab === 'mypage' && (
+            <MyPageView
+              profile={profile}
+              savedPages={savedPages}
+              dmThreads={dmThreads}
+              scheduledStories={scheduledStories}
+              savedIdeas={savedIdeas}
+              metaStatus={metaStatus}
+              onRefreshPage={handleConnectPlatform}
+              onAddDmThread={handleAddDmThread}
+              onUpdateDmThread={handleUpdateDmThread}
+              onDeleteDmThread={handleDeleteDmThread}
+              onNavigate={setActiveTab}
+              onToast={showToast}
+            />
+          )}
 
-        {activeTab === 'story' && (
-          <div className="space-y-4">
-            <div className="surface-recessed p-1 rounded-2xl grid grid-cols-2 gap-1 max-w-md mx-auto">
-              <button
-                type="button"
-                onClick={() => setStudioMode('story')}
-                className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
-                  studioMode === 'story'
-                    ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Palette className="w-4 h-4 shrink-0" />
-                <span>طراحی استوری</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setStudioMode('video')}
-                className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
-                  studioMode === 'video'
-                    ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Film className="w-4 h-4 shrink-0" />
-                <span>تدوینگر ویدیو و ریلز (AI)</span>
-              </button>
+          {activeTab === 'story' && (
+            <div className="space-y-4">
+              <div className="surface-recessed p-1 rounded-2xl grid grid-cols-2 gap-1 max-w-md mx-auto">
+                <button
+                  type="button"
+                  onClick={() => setStudioMode('story')}
+                  className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
+                    studioMode === 'story'
+                      ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Palette className="w-4 h-4 shrink-0" />
+                  <span>طراحی استوری</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioMode('video')}
+                  className={`btn-tactile flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold cursor-pointer min-h-[42px] transition ${
+                    studioMode === 'video'
+                      ? 'bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Film className="w-4 h-4 shrink-0" />
+                  <span>تدوینگر ویدیو و ریلز (AI)</span>
+                </button>
+              </div>
+
+              {studioMode === 'story' ? (
+                <StoryStudio
+                  incomingDrafts={incomingDrafts}
+                  scheduledCountToday={todayScheduledCount}
+                  onSaveScheduledStory={handleSaveScheduledStory}
+                  onToast={showToast}
+                />
+              ) : (
+                <VideoStudio niche={profile?.niche || ''} onToast={showToast} />
+              )}
             </div>
+          )}
 
-            {studioMode === 'story' ? (
-              <StoryStudio
-                incomingDrafts={incomingDrafts}
-                scheduledCountToday={todayScheduledCount}
-                onSaveScheduledStory={handleSaveScheduledStory}
-                onToast={showToast}
-              />
-            ) : (
-              <VideoStudio niche={profile?.niche || ''} onToast={showToast} />
-            )}
-          </div>
-        )}
+          {activeTab === 'agents' && (
+            <AgentsHub
+              niche={profile?.niche || ''}
+              instagramHandle={profile?.instagramHandle || ''}
+              eitaaHandle={profile?.eitaaHandle || ''}
+              rubikaHandle={profile?.rubikaHandle || ''}
+              baleHandle={profile?.baleHandle || ''}
+              savedIdeas={savedIdeas}
+              autoReplyRules={autoReplyRules}
+              onSaveIdea={handleSaveIdea}
+              onDeleteIdea={handleDeleteIdea}
+              onAddAutoReplyRule={handleAddAutoReplyRule}
+              onToggleAutoReply={handleToggleAutoReply}
+              onDeleteAutoReply={handleDeleteAutoReply}
+              onSendSlidesToStoryStudio={(slides) => {
+                setIncomingDrafts(slides);
+                setStudioMode('story');
+                setActiveTab('story');
+              }}
+              onAddTasksFromCouncil={handleAddTasksFromCouncil}
+              onToast={showToast}
+            />
+          )}
 
-        {activeTab === 'agents' && (
-          <AgentsHub
-            niche={profile?.niche || ''}
-            instagramHandle={profile?.instagramHandle || ''}
-            eitaaHandle={profile?.eitaaHandle || ''}
-            rubikaHandle={profile?.rubikaHandle || ''}
-            baleHandle={profile?.baleHandle || ''}
-            savedIdeas={savedIdeas}
-            autoReplyRules={autoReplyRules}
-            onSaveIdea={handleSaveIdea}
-            onDeleteIdea={handleDeleteIdea}
-            onAddAutoReplyRule={handleAddAutoReplyRule}
-            onToggleAutoReply={handleToggleAutoReply}
-            onDeleteAutoReply={handleDeleteAutoReply}
-            onSendSlidesToStoryStudio={(slides) => {
-              setIncomingDrafts(slides);
-              setStudioMode('story');
-              setActiveTab('story');
-            }}
-            onAddTasksFromCouncil={handleAddTasksFromCouncil}
-            onToast={showToast}
-          />
-        )}
+          {activeTab === 'plan' && (
+            <PlanAndSchedule
+              niche={profile?.niche || ''}
+              instagramHandle={profile?.instagramHandle || ''}
+              tasks={tasks}
+              scheduledStories={scheduledStories}
+              notificationPermission={permission}
+              metaStatus={metaStatus}
+              onRequestNotificationPermission={requestPermission}
+              onTestNotification={() =>
+                triggerSystemNotification(
+                  'یادآور انتشار استوری | اینستا کلاب',
+                  'الان زمان پیشنهادی انتشار استوری یا پست شماست!',
+                )
+              }
+              onToggleTask={handleToggleTask}
+              onReplaceAlgorithmTasks={handleReplaceAlgorithmTasks}
+              onMarkStoryPublished={handleMarkStoryPublished}
+              onDeleteStory={handleDeleteStory}
+              onToast={showToast}
+            />
+          )}
 
-        {activeTab === 'plan' && (
-          <PlanAndSchedule
-            niche={profile?.niche || ''}
-            instagramHandle={profile?.instagramHandle || ''}
-            tasks={tasks}
-            scheduledStories={scheduledStories}
-            notificationPermission={permission}
-            metaStatus={metaStatus}
-            onRequestNotificationPermission={requestPermission}
-            onTestNotification={() =>
-              triggerSystemNotification(
-                'یادآور انتشار استوری | اینستا کلاب',
-                'الان زمان پیشنهادی انتشار استوری یا پست شماست!',
-              )
-            }
-            onToggleTask={handleToggleTask}
-            onReplaceAlgorithmTasks={handleReplaceAlgorithmTasks}
-            onMarkStoryPublished={handleMarkStoryPublished}
-            onDeleteStory={handleDeleteStory}
-            onToast={showToast}
-          />
-        )}
-
-        {activeTab === 'club' && (
-          <ClubAndAdmin
-            profile={profile}
-            isAdmin={isAdmin}
-            isDark={isDark}
-            initialSection={clubSection}
-            onToggleTheme={() => setIsDark((v) => !v)}
-            metaStatus={metaStatus}
-            appConfig={appConfig}
-            messages={messages}
-            subscriptionRequests={subscriptionRequests}
-            adminUsers={adminUsers}
-            onSendMessage={handleSendMessage}
-            onSubmitSubscriptionRequest={handleSubmitSubscriptionRequest}
-            onAdminReviewSubscription={handleAdminReviewSubscription}
-            onAdminSetUserPlan={handleAdminSetUserPlan}
-            onAdminSaveAppConfig={handleAdminSaveAppConfig}
-            onAdminToggleBan={handleAdminToggleBan}
-            onAdminFlagMessage={handleAdminFlagMessage}
-            onSignOut={signOutAccount}
-            onSignIn={async () => {
-              await requireSignedIn();
-            }}
-            onToast={showToast}
-          />
-        )}
+          {activeTab === 'club' && (
+            <ClubAndAdmin
+              profile={profile}
+              isAdmin={isAdmin}
+              isDark={isDark}
+              initialSection={clubSection}
+              onToggleTheme={() => setIsDark((v) => !v)}
+              metaStatus={metaStatus}
+              appConfig={appConfig}
+              messages={messages}
+              subscriptionRequests={subscriptionRequests}
+              adminUsers={adminUsers}
+              onSendMessage={handleSendMessage}
+              onSubmitSubscriptionRequest={handleSubmitSubscriptionRequest}
+              onAdminReviewSubscription={handleAdminReviewSubscription}
+              onAdminSetUserPlan={handleAdminSetUserPlan}
+              onAdminSaveAppConfig={handleAdminSaveAppConfig}
+              onAdminUpdateCredentials={handleAdminUpdateCredentials}
+              onAdminToggleBan={handleAdminToggleBan}
+              onAdminFlagMessage={handleAdminFlagMessage}
+              onSignOut={handleSignOut}
+              onSignIn={async () => {
+                setAuthModalOpen(true);
+              }}
+              onToast={showToast}
+            />
+          )}
         </div>
       </main>
 
@@ -1586,6 +1224,13 @@ export default function App() {
         </div>
       )}
 
+      {/* Self-Hosted Auth Modal */}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
+
       {/* Toast */}
       {toastMsg && (
         <div className="fixed bottom-24 md:bottom-8 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-2.5 text-xs font-bold shadow-xl whitespace-nowrap">
@@ -1597,4 +1242,3 @@ export default function App() {
     </div>
   );
 }
-

@@ -642,7 +642,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
             <div>
               <h3 className="text-base font-bold">پاسخ‌های خودکار آماده (کلمه کلیدی)</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                جواب‌ها را از قبل آماده کنید؛ پس از اتصال کد رسمی متا، پاسخ‌گویی خودکار به این کلمات فعال می‌شود.
+                پاسخ‌های آماده برای کلمات کلیدی پرکاربرد مشتریان را اینجا ذخیره کنید تا همیشه سریع کپی و ارسال شوند.
               </p>
             </div>
 

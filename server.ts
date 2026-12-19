@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { registerSelfHostedRoutes } from './server/routes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -266,7 +267,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
     if (req.method === 'OPTIONS') {
@@ -291,6 +292,9 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, app: 'اینستا کلاب', aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
   });
+
+  // Self-hosted VPS auth, user data & admin routes (zero Firebase dependency)
+  registerSelfHostedRoutes(app);
 
   // Plug-and-play Meta Integration readiness & OAuth routes
   app.get('/api/meta/status', (req, res) => {

@@ -11,7 +11,10 @@ import {
   ExternalLink,
   Flag,
   Instagram,
+  KeyRound,
+  Lock,
   LogOut,
+  Mail,
   Moon,
   Search,
   Send,
@@ -78,6 +81,11 @@ interface ClubAndAdminProps {
     paymentLink: string;
     supportContact: string;
   }) => Promise<void>;
+  onAdminUpdateCredentials: (payload: {
+    currentPassword: string;
+    newEmail?: string;
+    newPassword?: string;
+  }) => Promise<void>;
   onAdminToggleBan: (targetUser: UserProfile, ban: boolean, reason: string) => Promise<void>;
   onAdminFlagMessage: (msg: CommunityMessage, flag: boolean, remove: boolean) => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -130,6 +138,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
   onAdminReviewSubscription,
   onAdminSetUserPlan,
   onAdminSaveAppConfig,
+  onAdminUpdateCredentials,
   onAdminToggleBan,
   onAdminFlagMessage,
   onSignOut,
@@ -152,6 +161,21 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
   const [banReasons, setBanReasons] = useState<Record<string, string>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [grantAmounts, setGrantAmounts] = useState<Record<string, string>>({});
+
+  // Admin credentials editor state
+  const [adminNewEmail, setAdminNewEmail] = useState(profile?.email || '');
+  const [adminNewPassword, setAdminNewPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [adminCurrentPassword, setAdminCurrentPassword] = useState('');
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [credsError, setCredsError] = useState('');
+  const [credsSuccess, setCredsSuccess] = useState('');
+
+  useEffect(() => {
+    if (profile?.email) {
+      setAdminNewEmail(profile.email);
+    }
+  }, [profile?.email]);
 
   // AppConfig editor state
   const [cfgTip, setCfgTip] = useState(
@@ -292,6 +316,51 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
     }
   };
 
+  const handleUpdateAdminCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCredsError('');
+    setCredsSuccess('');
+
+    const trimmedEmail = adminNewEmail.trim().toLowerCase();
+    const currentEmail = (profile?.email || '').trim().toLowerCase();
+    const emailChanged = Boolean(trimmedEmail && trimmedEmail !== currentEmail);
+    const hasNewPass = adminNewPassword.length > 0;
+
+    if (!emailChanged && !hasNewPass) {
+      setCredsError('لطفاً ایمیل جدید یا رمز عبور جدید را وارد کنید.');
+      return;
+    }
+    if (hasNewPass && adminNewPassword.length < 6) {
+      setCredsError('رمز عبور جدید باید حداقل ۶ کاراکتر باشد.');
+      return;
+    }
+    if (hasNewPass && adminNewPassword !== adminConfirmPassword) {
+      setCredsError('رمز عبور جدید و تکرار آن یکسان نیستند.');
+      return;
+    }
+    if (!adminCurrentPassword) {
+      setCredsError('برای تایید هویت، رمز عبور فعلی مدیریت را وارد کنید.');
+      return;
+    }
+
+    setSavingCreds(true);
+    try {
+      await onAdminUpdateCredentials({
+        currentPassword: adminCurrentPassword,
+        newEmail: emailChanged ? trimmedEmail : undefined,
+        newPassword: hasNewPass ? adminNewPassword : undefined,
+      });
+      setAdminNewPassword('');
+      setAdminConfirmPassword('');
+      setAdminCurrentPassword('');
+      setCredsSuccess('ایمیل / رمز عبور مدیریت با موفقیت ذخیره شد.');
+    } catch (err) {
+      setCredsError(err instanceof Error ? err.message : 'خطا در تغییر اطلاعات ورود مدیریت.');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
   const handleExportAccountingCsv = () => {
     const header = ['شناسه', 'تاریخ', 'نام کاربر', 'ایمیل', 'آیدی اینستاگرام', 'پلن', 'مبلغ (تومان)', 'کد پیگیری', 'وضعیت'];
     const rows = subscriptionRequests.map((r) => [
@@ -327,10 +396,14 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Top Account & Meta Readiness Grid */}
+      {/* Top Account Card (Meta card stays hidden until configured on server) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Account Card */}
-        <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-4">
+        <div
+          className={`${
+            metaStatus?.configured ? 'lg:col-span-6' : 'lg:col-span-12'
+          } rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-4`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -359,7 +432,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
                         .filter(Boolean)
                         .join(' · ') || 'پیج/کانال متصل نشده'
                     }`
-                  : 'برای همگام‌سازی ابری، اشتراک و پنل مدیریت با گوگل وارد شوید'}
+                  : 'برای ذخیره دائمی پیج، اشتراک و پنل مدیریت با موبایل یا ایمیل وارد شوید'}
               </p>
               {profile?.planTier === 'pro' && profile.subscriptionExpiresAt && (() => {
                 const expDate = toDateFromFirestore(profile.subscriptionExpiresAt);
@@ -415,65 +488,30 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
                 onClick={() => void onSignIn()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FF3E6C] text-white font-semibold cursor-pointer"
               >
-                ورود با حساب گوگل
+                ورود / ثبت‌نام
               </button>
             )}
           </div>
         </div>
 
-        {/* Meta Plug-and-Play Card */}
-        <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold">اتصال رسمی متا (انتشار خودکار و دایرکت)</h3>
-            <span
-              className={`text-xs font-semibold ${
-                metaStatus?.configured ? 'text-emerald-500' : 'text-amber-500'
-              }`}
-            >
-              {metaStatus?.configured ? 'متا فعال روی سرور' : 'آماده اتصال کد متا'}
-            </span>
-          </div>
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            اپلیکیشن همین الان بدون کد متا کامل کار می‌کند. هر زمان تاییدیه متا را گرفتید، کافی است
-            متغیرهای <span dir="ltr" className="font-mono">META_APP_ID</span> و{' '}
-            <span dir="ltr" className="font-mono">META_APP_SECRET</span> را در فایل{' '}
-            <span dir="ltr" className="font-mono">.env</span> سرور مجازی وارد کنید.
-          </p>
-          {metaStatus && (
-            <div className="space-y-1.5 text-[11px] bg-black/[0.03] dark:bg-white/[0.04] rounded-xl p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400 shrink-0">Callback URL:</span>
-                <button
-                  type="button"
-                  onClick={() => void copyText(metaStatus.oauthCallbackUrl)}
-                  dir="ltr"
-                  className="font-mono truncate text-[#FF3E6C] cursor-pointer"
-                >
-                  {metaStatus.oauthCallbackUrl}
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400 shrink-0">Webhook URL:</span>
-                <button
-                  type="button"
-                  onClick={() => void copyText(metaStatus.webhookUrl)}
-                  dir="ltr"
-                  className="font-mono truncate text-[#FF3E6C] cursor-pointer"
-                >
-                  {metaStatus.webhookUrl}
-                </button>
-              </div>
+        {/* Meta Connection Card — shown only after Meta credentials are added */}
+        {metaStatus?.configured && (
+          <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">اتصال رسمی اینستاگرام</h3>
+              <span className="text-xs font-semibold text-emerald-500">فعال روی سرور</span>
             </div>
-          )}
-          {metaStatus?.configured && (
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              اتصال رسمی پیج برای انتشار خودکار و مدیریت دایرکت آماده است.
+            </p>
             <a
               href={apiUrl('/api/meta/oauth/start')}
               className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-xs font-semibold"
             >
-              اتصال رسمی اینستاگرام از طریق متا
+              اتصال رسمی اینستاگرام
             </a>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Main 4-Tab Workspace: Subscription / Persian Collab / Support / Admin Dashboard */}
@@ -849,7 +887,7 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
               {[
                 { id: 'accounting' as AdminSubTab, label: 'حسابداری و فیش‌ها', icon: Calculator },
                 { id: 'users_pages' as AdminSubTab, label: 'کاربران، پیج‌ها و اشتراک‌دهی', icon: Users },
-                { id: 'pricing_gateway' as AdminSubTab, label: 'تغییر قیمت‌ها و شماره کارت', icon: Settings2 },
+                { id: 'pricing_gateway' as AdminSubTab, label: 'تنظیمات، قیمت و امنیت مدیر', icon: Settings2 },
                 { id: 'moderation' as AdminSubTab, label: 'نظارت پیام‌ها', icon: ShieldAlert },
               ].map((t) => {
                 const Icon = t.icon;
@@ -1213,8 +1251,9 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
               </div>
             )}
 
-            {/* ADMIN SUB-TAB 3: PRICING, PAYMENT CARD, ANNOUNCEMENT */}
+            {/* ADMIN SUB-TAB 3: PRICING, PAYMENT CARD, ANNOUNCEMENT & ADMIN CREDENTIALS */}
             {adminSubTab === 'pricing_gateway' && (
+              <div className="space-y-6">
               <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
@@ -1305,6 +1344,110 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
                   {savingCfg ? 'در حال ذخیره...' : 'ذخیره قیمت‌ها، شماره کارت و تنظیمات سایت'}
                 </button>
               </form>
+
+              <form
+                onSubmit={(e) => void handleUpdateAdminCredentials(e)}
+                className="rounded-2xl border border-[#7B42F6]/30 bg-[#7B42F6]/5 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#C4B5FD]">
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <span>تغییر ایمیل و رمز عبور مدیریت</span>
+                  </div>
+                  {profile?.email && (
+                    <span dir="ltr" className="text-[11px] font-mono text-slate-400">
+                      {profile.email}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  برای تغییر ایمیل یا رمز عبور پنل مدیریت، رمز فعلی خود را برای تایید هویت وارد کنید. پس از ذخیره، نشست‌های باز روی سایر دستگاه‌ها بسته می‌شوند.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">ایمیل جدید مدیر</label>
+                    <div className="relative">
+                      <Mail className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="email"
+                        dir="ltr"
+                        value={adminNewEmail}
+                        onChange={(e) => setAdminNewEmail(e.target.value)}
+                        placeholder="admin@example.com"
+                        className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-9 pl-3 py-2 text-xs text-left"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">رمز عبور فعلی مدیر (الزامی)</label>
+                    <div className="relative">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="password"
+                        dir="ltr"
+                        required
+                        value={adminCurrentPassword}
+                        onChange={(e) => setAdminCurrentPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-9 pl-3 py-2 text-xs text-left"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">رمز عبور جدید (اختیاری — حداقل ۶ کاراکتر)</label>
+                    <div className="relative">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="password"
+                        dir="ltr"
+                        minLength={6}
+                        value={adminNewPassword}
+                        onChange={(e) => setAdminNewPassword(e.target.value)}
+                        placeholder="اگر نمی‌خواهید عوض شود خالی بگذارید"
+                        className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-9 pl-3 py-2 text-xs text-left"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-500 mb-1">تکرار رمز عبور جدید</label>
+                    <div className="relative">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="password"
+                        dir="ltr"
+                        value={adminConfirmPassword}
+                        onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                        placeholder="تکرار رمز عبور جدید"
+                        className="w-full rounded-lg border border-black/10 dark:border-white/15 bg-black/[0.02] dark:bg-white/[0.04] pr-9 pl-3 py-2 text-xs text-left"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {credsError && (
+                  <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+                    {credsError}
+                  </p>
+                )}
+                {credsSuccess && (
+                  <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3 py-2">
+                    {credsSuccess}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingCreds}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF3E6C] to-[#7B42F6] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {savingCreds ? 'در حال ذخیره...' : 'ذخیره ایمیل و رمز جدید مدیریت'}
+                </button>
+              </form>
+              </div>
             )}
 
             {/* ADMIN SUB-TAB 4: ANTI-FRAUD MESSAGE MONITORING */}

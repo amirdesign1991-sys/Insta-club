@@ -666,8 +666,8 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
             <div className="space-y-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-4">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {metaStatus?.configured
-                  ? 'برای نمایش و پاسخ‌دهی خودکار دایرکت‌ها داخل اپلیکیشن، اتصال رسمی متا را یک‌بار تایید کنید:'
-                  : 'تا زمان فعال‌سازی دسترسی رسمی دایرکت متا (Meta App Review)، می‌توانید با یک کلیک وارد صندوق دایرکت واقعی پیجتان شوید و هم‌زمان پیام‌های مهم مشتریان را در دفترچه روبرو ذخیره و پاسخ‌گویی کنید:'}
+                  ? 'برای نمایش و پاسخ‌دهی خودکار دایرکت‌ها داخل اپلیکیشن، اتصال رسمی را یک‌بار تایید کنید:'
+                  : 'می‌توانید با یک کلیک وارد صندوق دایرکت واقعی پیجتان شوید و هم‌زمان پیام‌های مهم مشتریان را در دفترچه روبرو ذخیره و پاسخ‌گویی کنید:'}
               </p>
               <div className="flex flex-wrap gap-2">
                 {metaStatus?.configured && (
