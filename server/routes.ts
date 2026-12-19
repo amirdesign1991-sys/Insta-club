@@ -1,9 +1,14 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
+  buildTeamState,
+  consumeVideoQuota,
   createSessionToken,
   findOrCreateAdminUser,
+  generateInviteCode,
   getAdminEmail,
   getDb,
+  getVideoQuota,
+  getWorkspaceUid,
   hashPassword,
   isAdminClaimRequired,
   isAdminEnvConfigured,
@@ -16,12 +21,14 @@ import {
   verifySessionToken,
   type StoredUser,
 } from './db';
+import { generateTrendRadar, getOrRefreshTrendRadar } from './trends';
 import type {
   AutoReplyRule,
   CommunityMessage,
   ConnectedPage,
   DailyTask,
   DmThread,
+  PageSnapshot,
   SavedIdea,
   ScheduledStory,
   SocialPlatform,
@@ -94,6 +101,7 @@ function buildBootstrapPayload(user: StoredUser) {
   const db = getDb();
   const isAdmin = user.role === 'admin';
   const uid = user.uid;
+  const wsUid = getWorkspaceUid(user);
 
   const visibleMessages = isAdmin
     ? [...db.communityMessages].slice(0, 80)
@@ -111,15 +119,19 @@ function buildBootstrapPayload(user: StoredUser) {
   return {
     user: sanitizeUser(user),
     appConfig: db.appConfig,
-    scheduledStories: (db.stories[uid] || []).slice(0, 25),
-    savedIdeas: (db.ideas[uid] || []).slice(0, 40),
-    autoReplyRules: (db.autoReplies[uid] || []).slice(0, 40),
-    tasks: (db.tasks[uid] || []).slice(0, 60),
-    savedPages: (db.connectedPages[uid] || []).slice(0, 10),
-    dmThreads: (db.dmThreads[uid] || []).slice(0, 60),
+    scheduledStories: (db.stories[wsUid] || []).slice(0, 25),
+    savedIdeas: (db.ideas[wsUid] || []).slice(0, 40),
+    autoReplyRules: (db.autoReplies[wsUid] || []).slice(0, 40),
+    tasks: (db.tasks[wsUid] || []).slice(0, 60),
+    savedPages: (db.connectedPages[wsUid] || []).slice(0, 10),
+    pageHistory: (db.pageHistory[wsUid] || []).slice(0, 90),
+    dmThreads: (db.dmThreads[wsUid] || []).slice(0, 60),
     messages: visibleMessages,
     subscriptionRequests: visibleSubReqs,
     adminUsers: isAdmin ? Object.values(db.users).map(sanitizeUser).slice(0, 200) : [],
+    team: buildTeamState(user),
+    trendRadar: db.trendRadar,
+    videoQuota: getVideoQuota(user),
   };
 }
 
@@ -354,11 +366,18 @@ export function registerSelfHostedRoutes(app: Express): void {
     };
     user.updatedAt = now;
 
-    const existingList = db.connectedPages[user.uid] || [];
+    const wsUid = getWorkspaceUid(user);
+    const existingList = db.connectedPages[wsUid] || [];
     const prev = existingList.find((p) => p.platform === platform);
+    const bioScore = Math.min(100, Math.max(0, Math.round(Number(req.body?.bioScore) || 70)));
+    const hookScore = Math.min(100, Math.max(0, Math.round(Number(req.body?.hookScore) || 70)));
+    const consistencyScore = Math.min(
+      100,
+      Math.max(0, Math.round(Number(req.body?.consistencyScore) || 70)),
+    );
     const page: ConnectedPage = {
       id: platform,
-      userId: user.uid,
+      userId: wsUid,
       platform,
       handle,
       niche,
@@ -369,12 +388,9 @@ export function registerSelfHostedRoutes(app: Express): void {
       following,
       postsCount,
       reachScore,
-      bioScore: Math.min(100, Math.max(0, Math.round(Number(req.body?.bioScore) || 70))),
-      hookScore: Math.min(100, Math.max(0, Math.round(Number(req.body?.hookScore) || 70))),
-      consistencyScore: Math.min(
-        100,
-        Math.max(0, Math.round(Number(req.body?.consistencyScore) || 70)),
-      ),
+      bioScore,
+      hookScore,
+      consistencyScore,
       summary: String(req.body?.summary || '').slice(0, 2000),
       urgentFixes: Array.isArray(req.body?.urgentFixes)
         ? req.body.urgentFixes.slice(0, 6).map((x: unknown) => String(x).slice(0, 200))
@@ -384,17 +400,45 @@ export function registerSelfHostedRoutes(app: Express): void {
       createdAt: prev?.createdAt || now,
       updatedAt: now,
     };
-    db.connectedPages[user.uid] = [
+    db.connectedPages[wsUid] = [
       page,
       ...existingList.filter((p) => p.platform !== platform),
     ];
+
+    // Record daily growth snapshot (deduplicated by dateKey + platform)
+    const dateKey = now.slice(0, 10);
+    const snapshot: PageSnapshot = {
+      id: `${platform}_${dateKey}`,
+      platform,
+      handle,
+      dateKey,
+      followers,
+      following,
+      postsCount,
+      reachScore,
+      bioScore,
+      hookScore,
+      consistencyScore,
+      recordedAt: now,
+    };
+    const prevHistory = db.pageHistory[wsUid] || [];
+    db.pageHistory[wsUid] = [
+      snapshot,
+      ...prevHistory.filter((h) => !(h.platform === platform && h.dateKey === dateKey)),
+    ].slice(0, 90);
+
     saveDb();
-    return res.json({ user: sanitizeUser(user), savedPages: db.connectedPages[user.uid] });
+    return res.json({
+      user: sanitizeUser(user),
+      savedPages: db.connectedPages[wsUid],
+      pageHistory: db.pageHistory[wsUid],
+    });
   });
 
-  // Scheduled stories
+  // Scheduled stories (shared across workspace team)
   app.post('/api/stories', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
     const title = String(req.body?.title || '').trim().slice(0, 140);
     if (!title) return res.status(400).json({ error: 'عنوان استوری الزامی است.' });
@@ -408,7 +452,7 @@ export function registerSelfHostedRoutes(app: Express): void {
     const now = new Date().toISOString();
     const story: ScheduledStory = {
       id: makeId('st'),
-      userId: user.uid,
+      userId: wsUid,
       title,
       captionText: String(req.body?.captionText || '').slice(0, 1000),
       scheduledDate: String(req.body?.scheduledDate || '').slice(0, 20),
@@ -419,15 +463,16 @@ export function registerSelfHostedRoutes(app: Express): void {
       createdAt: now,
       updatedAt: now,
     };
-    db.stories[user.uid] = [story, ...(db.stories[user.uid] || [])].slice(0, 30);
+    db.stories[wsUid] = [story, ...(db.stories[wsUid] || [])].slice(0, 30);
     saveDb();
     return res.status(201).json({ story });
   });
 
   app.patch('/api/stories/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    const list = db.stories[user.uid] || [];
+    const list = db.stories[wsUid] || [];
     const target = list.find((s) => s.id === req.params.id);
     if (!target) return res.status(404).json({ error: 'استوری پیدا نشد.' });
     if (
@@ -444,15 +489,17 @@ export function registerSelfHostedRoutes(app: Express): void {
 
   app.delete('/api/stories/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    db.stories[user.uid] = (db.stories[user.uid] || []).filter((s) => s.id !== req.params.id);
+    db.stories[wsUid] = (db.stories[wsUid] || []).filter((s) => s.id !== req.params.id);
     saveDb();
     return res.json({ ok: true });
   });
 
-  // Saved ideas
+  // Saved ideas (shared across workspace team)
   app.post('/api/ideas', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
     const title = String(req.body?.title || '').trim().slice(0, 140);
     const content = String(req.body?.content || '').trim().slice(0, 5000);
@@ -460,7 +507,7 @@ export function registerSelfHostedRoutes(app: Express): void {
     const kind = VALID_IDEA_KINDS.includes(req.body?.kind) ? req.body.kind : 'story';
     const idea: SavedIdea = {
       id: makeId('id'),
-      userId: user.uid,
+      userId: wsUid,
       kind,
       title,
       content,
@@ -468,22 +515,24 @@ export function registerSelfHostedRoutes(app: Express): void {
       niche: String(user.niche || '').slice(0, 200),
       createdAt: new Date().toISOString(),
     };
-    db.ideas[user.uid] = [idea, ...(db.ideas[user.uid] || [])].slice(0, 60);
+    db.ideas[wsUid] = [idea, ...(db.ideas[wsUid] || [])].slice(0, 60);
     saveDb();
     return res.status(201).json({ idea });
   });
 
   app.delete('/api/ideas/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    db.ideas[user.uid] = (db.ideas[user.uid] || []).filter((i) => i.id !== req.params.id);
+    db.ideas[wsUid] = (db.ideas[wsUid] || []).filter((i) => i.id !== req.params.id);
     saveDb();
     return res.json({ ok: true });
   });
 
-  // Auto-reply rules
+  // Auto-reply rules (shared across workspace team)
   app.post('/api/auto-replies', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
     const keyword = String(req.body?.keyword || '').trim().slice(0, 100);
     const replyTemplate = String(req.body?.replyTemplate || '').trim().slice(0, 1200);
@@ -493,7 +542,7 @@ export function registerSelfHostedRoutes(app: Express): void {
     const now = new Date().toISOString();
     const rule: AutoReplyRule = {
       id: makeId('ar'),
-      userId: user.uid,
+      userId: wsUid,
       triggerType: req.body?.triggerType === 'comment' ? 'comment' : 'dm',
       keyword,
       replyTemplate,
@@ -502,15 +551,16 @@ export function registerSelfHostedRoutes(app: Express): void {
       createdAt: now,
       updatedAt: now,
     };
-    db.autoReplies[user.uid] = [rule, ...(db.autoReplies[user.uid] || [])].slice(0, 50);
+    db.autoReplies[wsUid] = [rule, ...(db.autoReplies[wsUid] || [])].slice(0, 50);
     saveDb();
     return res.status(201).json({ rule });
   });
 
   app.patch('/api/auto-replies/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    const rule = (db.autoReplies[user.uid] || []).find((r) => r.id === req.params.id);
+    const rule = (db.autoReplies[wsUid] || []).find((r) => r.id === req.params.id);
     if (!rule) return res.status(404).json({ error: 'قانون پیدا نشد.' });
     if (typeof req.body?.autoSendEnabled === 'boolean') {
       rule.autoSendEnabled = req.body.autoSendEnabled;
@@ -522,17 +572,19 @@ export function registerSelfHostedRoutes(app: Express): void {
 
   app.delete('/api/auto-replies/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    db.autoReplies[user.uid] = (db.autoReplies[user.uid] || []).filter(
+    db.autoReplies[wsUid] = (db.autoReplies[wsUid] || []).filter(
       (r) => r.id !== req.params.id,
     );
     saveDb();
     return res.json({ ok: true });
   });
 
-  // Daily tasks
+  // Daily tasks (shared across workspace team)
   app.put('/api/tasks/:dayKey', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
     const dayKey = String(req.params.dayKey || 'sat').slice(0, 20);
     const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 20) : [];
@@ -540,7 +592,7 @@ export function registerSelfHostedRoutes(app: Express): void {
     const created: DailyTask[] = items
       .map((it: Record<string, unknown>) => ({
         id: makeId('tsk'),
-        userId: user.uid,
+        userId: wsUid,
         dayKey,
         title: String(it?.title || '').trim().slice(0, 200),
         subtitle: String(it?.subtitle || '').slice(0, 300),
@@ -553,16 +605,17 @@ export function registerSelfHostedRoutes(app: Express): void {
       }))
       .filter((t: DailyTask) => Boolean(t.title));
 
-    const remaining = (db.tasks[user.uid] || []).filter((t) => t.dayKey !== dayKey);
-    db.tasks[user.uid] = [...created, ...remaining].slice(0, 80);
+    const remaining = (db.tasks[wsUid] || []).filter((t) => t.dayKey !== dayKey);
+    db.tasks[wsUid] = [...created, ...remaining].slice(0, 80);
     saveDb();
-    return res.json({ tasks: db.tasks[user.uid] });
+    return res.json({ tasks: db.tasks[wsUid] });
   });
 
   app.patch('/api/tasks/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    const task = (db.tasks[user.uid] || []).find((t) => t.id === req.params.id);
+    const task = (db.tasks[wsUid] || []).find((t) => t.id === req.params.id);
     if (!task) return res.status(404).json({ error: 'تمرین پیدا نشد.' });
     if (typeof req.body?.completed === 'boolean') task.completed = req.body.completed;
     task.updatedAt = new Date().toISOString();
@@ -570,9 +623,10 @@ export function registerSelfHostedRoutes(app: Express): void {
     return res.json({ task });
   });
 
-  // DM Threads
+  // DM Threads (shared across workspace team)
   app.post('/api/dm-threads', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
     const customerName = String(req.body?.customerName || '').trim().slice(0, 100);
     const lastMessage = String(req.body?.lastMessage || '').trim().slice(0, 1200);
@@ -585,7 +639,7 @@ export function registerSelfHostedRoutes(app: Express): void {
     const now = new Date().toISOString();
     const thread: DmThread = {
       id: makeId('dm'),
-      userId: user.uid,
+      userId: wsUid,
       platform,
       customerName,
       customerHandle: String(req.body?.customerHandle || '').slice(0, 64),
@@ -594,15 +648,16 @@ export function registerSelfHostedRoutes(app: Express): void {
       createdAt: now,
       updatedAt: now,
     };
-    db.dmThreads[user.uid] = [thread, ...(db.dmThreads[user.uid] || [])].slice(0, 80);
+    db.dmThreads[wsUid] = [thread, ...(db.dmThreads[wsUid] || [])].slice(0, 80);
     saveDb();
     return res.status(201).json({ thread });
   });
 
   app.patch('/api/dm-threads/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    const thread = (db.dmThreads[user.uid] || []).find((t) => t.id === req.params.id);
+    const thread = (db.dmThreads[wsUid] || []).find((t) => t.id === req.params.id);
     if (!thread) return res.status(404).json({ error: 'پیام پیدا نشد.' });
     if (typeof req.body?.aiSuggestedReply === 'string') {
       thread.aiSuggestedReply = req.body.aiSuggestedReply.slice(0, 1200);
@@ -617,8 +672,9 @@ export function registerSelfHostedRoutes(app: Express): void {
 
   app.delete('/api/dm-threads/:id', requireAuth(false), (req: AuthedRequest, res) => {
     const user = req.authUser!;
+    const wsUid = getWorkspaceUid(user);
     const db = getDb();
-    db.dmThreads[user.uid] = (db.dmThreads[user.uid] || []).filter(
+    db.dmThreads[wsUid] = (db.dmThreads[wsUid] || []).filter(
       (t) => t.id !== req.params.id,
     );
     saveDb();
@@ -881,5 +937,136 @@ export function registerSelfHostedRoutes(app: Express): void {
       user: sanitizeUser(adminUser),
       adminEmail: updatedEmail,
     });
+  });
+
+  // === Automated Daily & Monthly Trend Radar ===
+  app.get('/api/trends', async (_req, res) => {
+    try {
+      const result = await getOrRefreshTrendRadar();
+      return res.json(result);
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'خطا در دریافت رادار ترند',
+      });
+    }
+  });
+
+  app.post('/api/trends/refresh', requireAuth(false), async (req: AuthedRequest, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkAuthRateLimit(`trend_${ip}`, 4, 60_000)) {
+      return res.status(429).json({ error: 'لطفاً یک دقیقه صبر کنید و دوباره به‌روزرسانی بزنید.' });
+    }
+    try {
+      const niche = String(req.body?.niche || req.authUser?.niche || '').trim().slice(0, 80);
+      const trendRadar = await generateTrendRadar(niche);
+      return res.json({ trendRadar, stale: false });
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'به‌روزرسانی رادار ترند انجام نشد.',
+      });
+    }
+  });
+
+  // === Team Collaboration (Shop Owner + Page Admin) ===
+  app.post('/api/team/invite', requireAuth(false), (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (user.teamOwnerUid && user.teamOwnerUid !== user.uid) {
+      return res.status(403).json({
+        error: 'فقط صاحب اصلی فروشگاه می‌تواند کد دعوت بسازد.',
+      });
+    }
+    const db = getDb();
+    let code = generateInviteCode();
+    const existingCodes = new Set(
+      Object.values(db.users)
+        .map((u) => u.teamInviteCode)
+        .filter(Boolean),
+    );
+    while (existingCodes.has(code)) {
+      code = generateInviteCode();
+    }
+    user.teamInviteCode = code;
+    user.teamRole = 'owner';
+    user.updatedAt = new Date().toISOString();
+    saveDb();
+    return res.json({ team: buildTeamState(user), user: sanitizeUser(user) });
+  });
+
+  app.post('/api/team/join', requireAuth(false), (req: AuthedRequest, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkAuthRateLimit(`team_join_${ip}`, 10, 60_000)) {
+      return res.status(429).json({ error: 'تعداد تلاش‌ها زیاد است. کمی صبر کنید.' });
+    }
+    const user = req.authUser!;
+    const rawCode = String(req.body?.inviteCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (rawCode.length !== 6) {
+      return res.status(400).json({ error: 'کد دعوت باید دقیقاً ۶ کاراکتر باشد.' });
+    }
+    const db = getDb();
+    const owner = Object.values(db.users).find(
+      (u) => u.teamInviteCode && u.teamInviteCode.toUpperCase() === rawCode,
+    );
+    if (!owner) {
+      return res.status(404).json({ error: 'کد دعوت نامعتبر یا منقضی شده است.' });
+    }
+    if (owner.uid === user.uid) {
+      return res.status(400).json({ error: 'نمی‌توانید به فضای کاری خودتان بپیوندید.' });
+    }
+    user.teamOwnerUid = owner.uid;
+    user.teamRole = 'editor';
+    user.updatedAt = new Date().toISOString();
+    saveDb();
+    return res.json(buildBootstrapPayload(user));
+  });
+
+  app.post('/api/team/leave', requireAuth(false), (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (!user.teamOwnerUid) {
+      return res.status(400).json({ error: 'شما عضو هیچ تیمی نیستید.' });
+    }
+    delete user.teamOwnerUid;
+    user.teamRole = 'owner';
+    user.updatedAt = new Date().toISOString();
+    saveDb();
+    return res.json(buildBootstrapPayload(user));
+  });
+
+  app.delete('/api/team/members/:uid', requireAuth(false), (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (user.teamOwnerUid && user.teamOwnerUid !== user.uid) {
+      return res.status(403).json({ error: 'فقط صاحب اصلی فروشگاه می‌تواند عضو را حذف کند.' });
+    }
+    const db = getDb();
+    const target = db.users[req.params.uid];
+    if (!target || target.teamOwnerUid !== user.uid) {
+      return res.status(404).json({ error: 'این عضو در تیم شما نیست.' });
+    }
+    delete target.teamOwnerUid;
+    target.teamRole = 'owner';
+    target.updatedAt = new Date().toISOString();
+    saveDb();
+    return res.json({ team: buildTeamState(user) });
+  });
+
+  // === Weekly Video Export Quota (Pro: 2/week, Free: 1 trial/week, Admin: unlimited) ===
+  app.get('/api/video/quota', requireAuth(false), (req: AuthedRequest, res) => {
+    return res.json({ quota: getVideoQuota(req.authUser!) });
+  });
+
+  app.post('/api/video/quota/consume', requireAuth(false), (req: AuthedRequest, res) => {
+    const result = consumeVideoQuota(req.authUser!);
+    if (!result.ok) {
+      return res.status(403).json({
+        error:
+          result.quota.planTier === 'pro'
+            ? 'سهمیه هفتگی شما (۲ ویدیو در هفته) تمام شده است.'
+            : 'سهمیه آزمایشی رایگان این هفته تمام شده است. برای ۲ ویدیو در هفته اشتراک Pro را فعال کنید.',
+        quota: result.quota,
+      });
+    }
+    return res.json({ quota: result.quota });
   });
 }

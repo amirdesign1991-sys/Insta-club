@@ -16,6 +16,7 @@ import {
   LogOut,
   Mail,
   Moon,
+  RefreshCw,
   Search,
   Send,
   Settings2,
@@ -25,6 +26,7 @@ import {
   Sun,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -35,6 +37,7 @@ import type {
   MetaStatus,
   SubscriptionPlanId,
   SubscriptionRequest,
+  TeamState,
   UserProfile,
 } from '../types';
 
@@ -91,6 +94,11 @@ interface ClubAndAdminProps {
   onSignOut: () => Promise<void>;
   onSignIn: () => Promise<void>;
   onToast: (msg: string) => void;
+  team?: TeamState | null;
+  onGenerateTeamInvite?: (rotate?: boolean) => Promise<void>;
+  onJoinTeam?: (code: string) => Promise<void>;
+  onLeaveTeam?: () => Promise<void>;
+  onRemoveTeamMember?: (memberUid: string) => Promise<void>;
 }
 
 const PLAN_LABELS: Record<SubscriptionPlanId, { title: string; days: number; badge?: string }> = {
@@ -144,12 +152,21 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
   onSignOut,
   onSignIn,
   onToast,
+  team,
+  onGenerateTeamInvite,
+  onJoinTeam,
+  onLeaveTeam,
+  onRemoveTeamMember,
 }) => {
   const [sectionTab, setSectionTab] = useState<ClubSectionTab>(initialSection);
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('accounting');
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [msgText, setMsgText] = useState('');
   const [sending, setSending] = useState(false);
+
+  // Team collaboration state
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [teamBusy, setTeamBusy] = useState(false);
 
   // Subscription checkout state
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>('pro_3m');
@@ -513,6 +530,203 @@ export const ClubAndAdmin: React.FC<ClubAndAdminProps> = ({
           </div>
         )}
       </div>
+
+      {/* Team Collaboration Card (Shop Owner + Page Admin) */}
+      {profile && (
+        <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#7B42F6]" />
+                <span>همکاری تیمی (صاحب فروشگاه + ادمین پیج)</span>
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {team && !team.isOwner
+                  ? `شما به عنوان ادمین همکار به فضای کاری «${team.ownerName}» متصل هستید؛ پیج‌ها، استوری‌ها، ایده‌ها و دایرکت‌ها به‌صورت مشترک نمایش داده می‌شوند.`
+                  : 'با ارسال کد دعوت ۶ کاراکتری، ادمین پیج خود را به فضای کاری مشترک اضافه کنید تا استوری، ایده، صف زمان‌بندی و دایرکت‌ها را با هم مدیریت کنید.'}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                team && !team.isOwner
+                  ? 'bg-sky-500/15 text-sky-500'
+                  : 'bg-[#7B42F6]/15 text-[#7B42F6]'
+              }`}
+            >
+              {team && !team.isOwner ? 'ادمین همکار' : 'مالک فضای کاری'}
+            </span>
+          </div>
+
+          {team && !team.isOwner ? (
+            <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs space-y-0.5">
+                <div className="font-bold">مالک فضا: {team.ownerName}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  تعداد اعضای تیم: {team.members.length.toLocaleString('fa-IR')} نفر · اشتراک و پیام‌های شخصی شما جدا باقی می‌ماند.
+                </div>
+              </div>
+              {onLeaveTeam && (
+                <button
+                  type="button"
+                  disabled={teamBusy}
+                  onClick={async () => {
+                    setTeamBusy(true);
+                    try {
+                      await onLeaveTeam();
+                    } finally {
+                      setTeamBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/35 text-rose-500 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>خروج از این تیم</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Owner invite code */}
+              <div className="lg:col-span-6 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">کد دعوت ادمین پیج</span>
+                  {onGenerateTeamInvite && (
+                    <button
+                      type="button"
+                      disabled={teamBusy}
+                      onClick={async () => {
+                        setTeamBusy(true);
+                        try {
+                          await onGenerateTeamInvite(Boolean(team?.inviteCode));
+                        } finally {
+                          setTeamBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7B42F6] text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${teamBusy ? 'animate-spin' : ''}`} />
+                      <span>{team?.inviteCode ? 'ساخت کد جدید' : 'ساخت کد دعوت'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {team?.inviteCode ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#0E111A] border border-black/10 dark:border-white/10 px-3.5 py-2.5">
+                    <span dir="ltr" className="font-mono text-lg font-black tracking-[0.25em] text-[#FF3E6C]">
+                      {team.inviteCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(team.inviteCode || '', 'کد دعوت تیم کپی شد.')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/15 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>کپی</span>
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    هنوز کد دعوت فعال نساخته‌اید. روی «ساخت کد دعوت» بزنید و کد ۶ کاراکتری را برای ادمین پیج بفرستید.
+                  </p>
+                )}
+
+                {team && team.members.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-black/10 dark:border-white/10">
+                    <div className="text-[11px] font-bold text-slate-500">
+                      اعضای تیم ({team.members.length.toLocaleString('fa-IR')} نفر)
+                    </div>
+                    <div className="space-y-1.5">
+                      {team.members.map((m) => (
+                        <div
+                          key={m.uid}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-white/60 dark:bg-white/[0.03] border border-black/5 dark:border-white/5 px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{m.displayName}</div>
+                            <div className="text-[11px] text-slate-500 truncate" dir="ltr">
+                              {m.email}
+                            </div>
+                          </div>
+                          {m.teamRole === 'owner' ? (
+                            <span className="px-2 py-0.5 rounded-md bg-[#7B42F6]/15 text-[#7B42F6] text-[10px] font-bold shrink-0">
+                              مالک
+                            </span>
+                          ) : (
+                            onRemoveTeamMember && (
+                              <button
+                                type="button"
+                                disabled={teamBusy}
+                                onClick={async () => {
+                                  setTeamBusy(true);
+                                  try {
+                                    await onRemoveTeamMember(m.uid);
+                                  } finally {
+                                    setTeamBusy(false);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-500/30 text-rose-500 text-[10px] font-bold cursor-pointer shrink-0 disabled:opacity-60"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>حذف</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Join existing team by code */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const clean = joinCodeInput.trim().toUpperCase();
+                  if (clean.length < 4 || !onJoinTeam) {
+                    onToast('لطفاً کد دعوت معتبر ۶ کاراکتری وارد کنید.');
+                    return;
+                  }
+                  setTeamBusy(true);
+                  try {
+                    await onJoinTeam(clean);
+                    setJoinCodeInput('');
+                  } finally {
+                    setTeamBusy(false);
+                  }
+                }}
+                className="lg:col-span-6 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3.5 space-y-3"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold">
+                  <UserPlus className="w-4 h-4 text-[#FF3E6C]" />
+                  <span>ادمین پیج هستید؟ اتصال با کد دعوت</span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  اگر صاحب فروشگاه به شما کد دعوت داده، اینجا وارد کنید تا به فضای کاری مشترک همان پیج متصل شوید.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    maxLength={8}
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    placeholder="مثلاً: A7K9P2"
+                    className="flex-1 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-[#0E111A] px-3 py-2 text-sm font-mono text-center tracking-widest uppercase"
+                  />
+                  <button
+                    type="submit"
+                    disabled={teamBusy || !onJoinTeam}
+                    className="px-4 py-2 rounded-xl bg-[#FF3E6C] text-white text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    عضویت
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main 4-Tab Workspace: Subscription / Persian Collab / Support / Admin Dashboard */}
       <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-5">

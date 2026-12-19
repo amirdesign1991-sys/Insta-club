@@ -279,7 +279,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '3mb' }));
 
   app.use('/api', (req, res, next) => {
     const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
@@ -765,114 +765,262 @@ async function startServer() {
     }
   });
 
-  // AI Video Edit Director (returns structured edit plan applied directly inside VideoStudio)
-  app.post('/api/video/ai-edit', async (req, res) => {
-    const promptText = String(req.body?.prompt || '').trim().slice(0, 800);
-    const niche = String(req.body?.niche || '').trim().slice(0, 200);
-    const platform = normalizePlatform(req.body?.platform);
-    const platformLabel = PLATFORM_LABELS[platform];
-    const durationSec = Math.min(300, Math.max(3, Number(req.body?.durationSec) || 15));
-    const goal = String(req.body?.goal || 'فروش محصول').trim().slice(0, 80);
+  // Auto Persian Subtitles (transcribes short 15-30s audio clip via gemini-helium)
+  app.post('/api/video/transcribe', async (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkRateLimit(`transcribe_${ip}`, 10, 60_000)) {
+      return res.status(429).json({ error: 'تعداد درخواست زیرنویس خودکار زیاد است. یک دقیقه صبر کنید.' });
+    }
+    const audioBase64 = String(req.body?.audioBase64 || '').trim();
+    const rawMime = String(req.body?.mimeType || 'audio/wav').trim().toLowerCase();
+    const mimeType =
+      rawMime === 'audio/mp3'
+        ? 'audio/mpeg'
+        : ['audio/wav', 'audio/mpeg', 'audio/webm', 'audio/ogg', 'audio/mp4'].includes(rawMime)
+          ? rawMime
+          : 'audio/wav';
+    const durationSec = Number(req.body?.durationSec) || 20;
 
-    if (!promptText && !niche) {
-      return res.status(400).json({ error: 'موضوع ویدیو یا هدف ادیت را بنویسید.' });
+    if (!audioBase64) {
+      return res.status(400).json({ error: 'صدای ویدیو ارسال نشد.' });
+    }
+    if (durationSec < 14 || durationSec > 32) {
+      return res.status(400).json({
+        error: 'فقط ویدیوهای بین ۱۵ تا ۳۰ ثانیه برای تولید زیرنویس خودکار مجاز هستند.',
+      });
+    }
+    if (audioBase64.length > 2_600_000) {
+      return res.status(413).json({
+        error: 'حجم فایل صوتی بیش از حد مجاز است. بازه ویدیو را کوتاه‌تر کنید.',
+      });
     }
 
     try {
       const ai = getAiClient();
       const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         store: false,
         system_instruction:
-          `تو کارگردان حرفه‌ای ادیت ریلز و ویدیوی فروش (سبک InShot/CapCut) برای ${platformLabel} هستی. بر اساس موضوع ویدیو و مدت آن (${Math.round(durationSec)} ثانیه)، یک برنامه ادیت دقیق شامل فیلتر رنگی، سرعت پخش، نسبت تصویر، پیشنهاد حال‌وهوای موزیک، کپشن فروش و ۴ متن/زیرنویس کوتاه زمان‌بندی‌شده (قلاب شروع، ۲ نکته میانی و دعوت به اقدام پایانی) به فارسی روان تولید کن. هر متن روی ویدیو باید بسیار کوتاه (حداکثر ۶ کلمه)، کوبنده و خوانا باشد.`,
-        input: `پلتفرم: ${platformLabel}
-حوزه کاری: ${niche || 'عمومی'}
-هدف ادیت: ${goal}
-مدت ویدیو: ${Math.round(durationSec)} ثانیه
-توضیح کاربر: ${promptText || 'یک ادیت ریلز پربازده و پرانرژی برای جذب مشتری بساز'}
-
-filterId فقط یکی از: original | warm | cinema | vivid | bright | noir
-speed فقط یکی از: 0.75 | 1 | 1.25 | 1.5
-aspectRatio فقط یکی از: 9:16 | 4:5 | 1:1 | 16:9
-startRatio و endRatio عددی بین 0 تا 1 هستند (مثلاً قلاب اول: 0 تا 0.25، نکته دوم: 0.25 تا 0.55، نکته سوم: 0.55 تا 0.8، دعوت به اقدام: 0.78 تا 1).`,
+          `تو متخصص دقیق تبدیل گفتار فارسی به زیرنویس ریلز اینستاگرام هستی. صدای این ویدیو (${durationSec.toFixed(1)} ثانیه) را دقیق گوش بده و جملات را به بخش‌های کوتاه و خوانای ۳ تا ۶ کلمه‌ای به زبان فارسی روان با زمان شروع و پایان دقیق (بر حسب ثانیه از 0 تا ${durationSec.toFixed(1)}) تبدیل کن. اگر در صدا فقط موسیقی یا سکوت است و گفتاری وجود ندارد، آرایه segments را خالی برگردان.`,
+        input: [
+          {
+            type: 'audio',
+            mime_type: mimeType,
+            data: audioBase64,
+          },
+          {
+            type: 'text',
+            text: `لطفاً گفتار این فایل صوتی (${durationSec.toFixed(1)} ثانیه) را به زیرنویس فارسی زمان‌بندی‌شده تبدیل کن.`,
+          },
+        ],
         response_format: {
           type: 'text',
           mime_type: 'application/json',
           schema: {
             type: 'object',
             properties: {
-              filterId: { type: 'string' },
-              speed: { type: 'number' },
-              aspectRatio: { type: 'string' },
-              musicMood: { type: 'string' },
-              coverTitle: { type: 'string' },
-              caption: { type: 'string' },
-              rationale: { type: 'string' },
-              overlays: {
+              segments: {
                 type: 'array',
                 items: {
                   type: 'object',
                   properties: {
+                    startSec: { type: 'number' },
+                    endSec: { type: 'number' },
                     text: { type: 'string' },
-                    startRatio: { type: 'number' },
-                    endRatio: { type: 'number' },
-                    position: { type: 'string' },
-                    color: { type: 'string' },
-                    bgColor: { type: 'string' },
                   },
-                  required: ['text', 'startRatio', 'endRatio', 'position', 'color', 'bgColor'],
+                  required: ['startSec', 'endSec', 'text'],
+                },
+              },
+            },
+            required: ['segments'],
+          },
+        },
+      });
+
+      const raw = JSON.parse(interaction.output_text?.trim() || '{}') as {
+        segments?: unknown[];
+      };
+      const segments = Array.isArray(raw.segments)
+        ? raw.segments
+            .slice(0, 40)
+            .map((entry) => {
+              const obj = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+              const text = String(obj.text || '').trim().slice(0, 90);
+              const startSec = Math.max(0, Math.min(durationSec - 0.2, Number(obj.startSec) || 0));
+              const endSec = Math.max(
+                startSec + 0.5,
+                Math.min(durationSec, Number(obj.endSec) || startSec + 2),
+              );
+              return {
+                startSec: Number(startSec.toFixed(1)),
+                endSec: Number(endSec.toFixed(1)),
+                text,
+              };
+            })
+            .filter((s) => Boolean(s.text))
+        : [];
+
+      return res.json({ segments });
+    } catch (err) {
+      return handleAiError(err, res);
+    }
+  });
+
+  // Top-Video Pattern Analyzer (analyzes a page / niche via Google Search grounding and outputs cloning blueprints)
+  app.post('/api/platform/top-video-blueprint', async (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkRateLimit(`blueprint_${ip}`, 10, 60_000)) {
+      return res.status(429).json({ error: 'تعداد درخواست‌ها زیاد است. کمی صبر کنید.' });
+    }
+    const handle = parsePlatformHandle(String(req.body?.handle || '')) || '';
+    const platform = normalizePlatform(req.body?.platform);
+    const platformLabel = PLATFORM_LABELS[platform];
+    const niche = String(req.body?.niche || '').trim().slice(0, 120);
+    const topVideoNotes = String(req.body?.topVideoNotes || '').trim().slice(0, 600);
+
+    if (!handle && !niche && !topVideoNotes) {
+      return res.status(400).json({
+        error: 'آیدی پیج، حوزه کاری یا توضیح کوتاه بهترین ویدیو را وارد کنید.',
+      });
+    }
+
+    try {
+      const ai = getAiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        tools: [{ type: 'google_search' }],
+        system_instruction:
+          'تو تحلیلگر حرفه‌ای ریلز و الگوریتم اینستاگرام فارسی هستی. با جست‌وجوی واقعی وب، الگوی بهترین ریلزهای پربازدید در حوزه کاربر (یا پیج هدف) را استخراج کن و ۳ سناریوی آماده برای الگوبرداری با مدت ایده‌آل ۱۵ تا ۲۵ ثانیه، تنظیمات نور/RGB و استایل زیرنویس پیشنهادی برگردان. هرگز لینک جعلی اینستاگرام نساز.',
+        input: `پلتفرم: ${platformLabel}
+آیدی پیج یا رقیب: ${handle ? `@${handle}` : 'نامشخص'}
+حوزه کاری: ${niche || 'فروشگاهی عمومی'}
+توضیح کاربر درباره بهترین ویدیوهای پیج (اختیاری): ${topVideoNotes || 'ندارد'}
+
+فیلد recommendedFilterId فقط یکی از: original | studio_cool | warm | rgb_neon | cinema | vivid | bright | noir
+فیلد recommendedSubtitleEffect فقط یکی از: none | float | neon | neon_float | pop
+فیلد recommendedDurationSec عددی بین 15 تا 28 (پیشنهاد ایده‌آل: 20).`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              hookFormula: { type: 'string' },
+              pacingTip: { type: 'string' },
+              recommendedDurationSec: { type: 'number' },
+              recommendedLighting: { type: 'string' },
+              recommendedFilterId: { type: 'string' },
+              recommendedSubtitleEffect: { type: 'string' },
+              recommendedNeonColor: { type: 'string' },
+              recommendedAmbientColor: { type: 'string' },
+              blueprints: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    targetDurationSec: { type: 'number' },
+                    hook: { type: 'string' },
+                    script: { type: 'string' },
+                    coverText: { type: 'string' },
+                    cta: { type: 'string' },
+                    bestTime: { type: 'string' },
+                  },
+                  required: ['title', 'targetDurationSec', 'hook', 'script', 'coverText', 'cta', 'bestTime'],
                 },
               },
             },
             required: [
-              'filterId',
-              'speed',
-              'aspectRatio',
-              'musicMood',
-              'coverTitle',
-              'caption',
-              'rationale',
-              'overlays',
+              'summary',
+              'hookFormula',
+              'pacingTip',
+              'recommendedDurationSec',
+              'recommendedLighting',
+              'recommendedFilterId',
+              'recommendedSubtitleEffect',
+              'recommendedNeonColor',
+              'recommendedAmbientColor',
+              'blueprints',
             ],
           },
         },
       });
 
-      const raw = JSON.parse(interaction.output_text?.trim() || '{}');
-      const allowedFilters = ['original', 'warm', 'cinema', 'vivid', 'bright', 'noir'];
-      const allowedRatios = ['9:16', '4:5', '1:1', '16:9'];
-      const allowedSpeeds = [0.75, 1, 1.25, 1.5];
-      const filterId = allowedFilters.includes(raw.filterId) ? raw.filterId : 'vivid';
-      const aspectRatio = allowedRatios.includes(raw.aspectRatio) ? raw.aspectRatio : '9:16';
-      const speed = allowedSpeeds.reduce((prev, curr) =>
-        Math.abs(curr - Number(raw.speed || 1)) < Math.abs(prev - Number(raw.speed || 1)) ? curr : prev,
+      const sources: { title?: string; url: string }[] = [];
+      const seen = new Set<string>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output' && Array.isArray(step.content)) {
+          for (const block of step.content) {
+            if (block.type === 'text' && Array.isArray(block.annotations)) {
+              for (const ann of block.annotations) {
+                if (ann.type === 'url_citation' && ann.url && !seen.has(ann.url)) {
+                  seen.add(ann.url);
+                  sources.push({
+                    url: String(ann.url),
+                    title: ann.title ? String(ann.title).slice(0, 100) : undefined,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const raw = JSON.parse(interaction.output_text?.trim() || '{}') as Record<string, unknown>;
+      const allowedFilters = ['original', 'studio_cool', 'warm', 'rgb_neon', 'cinema', 'vivid', 'bright', 'noir'];
+      const allowedEffects = ['none', 'float', 'neon', 'neon_float', 'pop'];
+      const recommendedFilterId = allowedFilters.includes(String(raw.recommendedFilterId || ''))
+        ? String(raw.recommendedFilterId)
+        : 'vivid';
+      const recommendedSubtitleEffect = allowedEffects.includes(String(raw.recommendedSubtitleEffect || ''))
+        ? String(raw.recommendedSubtitleEffect)
+        : 'neon_float';
+      const recommendedNeonColor = /^#[0-9a-fA-F]{6}$/.test(String(raw.recommendedNeonColor || ''))
+        ? String(raw.recommendedNeonColor)
+        : '#FF3E6C';
+      const recommendedAmbientColor = /^#[0-9a-fA-F]{6}$/.test(String(raw.recommendedAmbientColor || ''))
+        ? String(raw.recommendedAmbientColor)
+        : '#7B42F6';
+      const recommendedDurationSec = Math.min(
+        28,
+        Math.max(15, Math.round(Number(raw.recommendedDurationSec) || 20)),
       );
-      const overlays = Array.isArray(raw.overlays)
-        ? raw.overlays.slice(0, 5).map((o: Record<string, unknown>) => ({
-            text: String(o.text || '').trim().slice(0, 80),
-            startRatio: Math.min(0.95, Math.max(0, Number(o.startRatio) || 0)),
-            endRatio: Math.min(1, Math.max(0.08, Number(o.endRatio) || 1)),
-            position:
-              o.position === 'top' || o.position === 'center' ? o.position : 'bottom',
-            color: /^#[0-9a-fA-F]{6}$/.test(String(o.color || '')) ? String(o.color) : '#FFFFFF',
-            bgColor: /^#[0-9a-fA-F]{6}$/.test(String(o.bgColor || '')) ? String(o.bgColor) : '#0B0D14',
-          })).filter((o: { text: string }) => Boolean(o.text))
+
+      const blueprints = Array.isArray(raw.blueprints)
+        ? raw.blueprints.slice(0, 4).map((entry) => {
+            const obj = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+            return {
+              title: String(obj.title || '').trim().slice(0, 120),
+              targetDurationSec: Math.min(30, Math.max(15, Math.round(Number(obj.targetDurationSec) || 20))),
+              hook: String(obj.hook || '').trim().slice(0, 220),
+              script: String(obj.script || '').trim().slice(0, 900),
+              coverText: String(obj.coverText || '').trim().slice(0, 80),
+              cta: String(obj.cta || 'برای دوستت بفرست و سیو کن!').trim().slice(0, 140),
+              bestTime: String(obj.bestTime || '۲۰:۳۰').trim().slice(0, 30),
+            };
+          }).filter((b) => Boolean(b.title))
         : [];
 
       return res.json({
-        filterId,
-        speed,
-        aspectRatio,
-        musicMood: String(raw.musicMood || 'پرانرژی و مدرن').slice(0, 120),
-        coverTitle: String(raw.coverTitle || '').slice(0, 100),
-        caption: String(raw.caption || '').slice(0, 1000),
-        rationale: String(raw.rationale || '').slice(0, 400),
-        overlays,
+        summary: String(raw.summary || '').slice(0, 500),
+        hookFormula: String(raw.hookFormula || '').slice(0, 300),
+        pacingTip: String(raw.pacingTip || '').slice(0, 300),
+        recommendedDurationSec,
+        recommendedLighting: String(raw.recommendedLighting || '').slice(0, 240),
+        recommendedFilterId,
+        recommendedSubtitleEffect,
+        recommendedNeonColor,
+        recommendedAmbientColor,
+        blueprints,
+        sources: sources.slice(0, 6),
       });
     } catch (err) {
       return handleAiError(err, res);
     }
   });
+
 
   // Digital Asset Links for Android TWA (Cafe Bazaar / Google Play)
   app.get('/.well-known/assetlinks.json', (_req, res) => {

@@ -29,6 +29,9 @@ export interface UserProfile {
   instagramConnected?: boolean;
   metaConnected?: boolean;
   dailyEnergy?: number;
+  teamOwnerUid?: string;
+  teamRole?: 'owner' | 'editor';
+  teamInviteCode?: string;
   instagramStats?: InstagramStats;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -272,7 +275,17 @@ export interface StorySlideDraft {
 }
 
 export type VideoAspectRatio = '9:16' | '4:5' | '1:1' | '16:9';
-export type VideoFilterId = 'original' | 'warm' | 'cinema' | 'vivid' | 'bright' | 'noir';
+export type VideoFilterId =
+  | 'original'
+  | 'studio_cool'
+  | 'warm'
+  | 'rgb_neon'
+  | 'cinema'
+  | 'vivid'
+  | 'bright'
+  | 'noir';
+
+export type SubtitleEffect = 'none' | 'float' | 'neon' | 'neon_float' | 'pop';
 
 export interface VideoOverlayItem {
   id: string;
@@ -285,23 +298,133 @@ export interface VideoOverlayItem {
   color: string;
   bgColor: string;
   hasBox: boolean;
+  effect?: SubtitleEffect;
+  neonColor?: string;
 }
 
-export interface VideoAiEditPlan {
+export interface VideoRgbAdjustments {
+  brightness: number; // 50..160 (100 neutral)
+  contrast: number; // 60..170 (100 neutral)
+  saturation: number; // 0..200 (100 neutral)
+  sharpness: number; // 0..100 (0 neutral)
+  warmth: number; // -40..40 (0 neutral)
+  r: number; // 60..150 (100 neutral)
+  g: number; // 60..150 (100 neutral)
+  b: number; // 60..150 (100 neutral)
+  ambientColor: string;
+  ambientIntensity: number; // 0..60
+  vignette: number; // 0..60
+}
+
+export interface VideoCutSegment {
+  id: string;
+  startSec: number;
+  endSec: number;
+  enabled: boolean; // true = skip/remove this silent segment
+}
+
+export interface VideoQuotaState {
+  used: number;
+  limit: number;
+  remaining: number;
+  windowDays: number;
+  isUnlimited: boolean;
+  planTier: 'free' | 'pro';
+  nextResetAt?: string;
+}
+
+export interface VideoStylePreset {
   filterId: VideoFilterId;
-  speed: number;
-  aspectRatio: VideoAspectRatio;
-  musicMood: string;
-  coverTitle: string;
-  caption: string;
-  rationale: string;
-  overlays: {
-    text: string;
-    startRatio: number;
-    endRatio: number;
-    position: 'top' | 'center' | 'bottom';
-    color: string;
-    bgColor: string;
+  subtitleEffect: SubtitleEffect;
+  neonColor: string;
+  ambientColor: string;
+  ambientIntensity: number;
+  label?: string;
+}
+
+export interface TopVideoBlueprint {
+  summary: string;
+  hookFormula: string;
+  pacingTip: string;
+  recommendedDurationSec: number;
+  recommendedLighting: string;
+  recommendedFilterId: VideoFilterId;
+  recommendedSubtitleEffect: SubtitleEffect;
+  recommendedNeonColor: string;
+  recommendedAmbientColor: string;
+  blueprints: {
+    title: string;
+    targetDurationSec: number;
+    hook: string;
+    script: string;
+    coverText: string;
+    cta: string;
+    bestTime: string;
+  }[];
+  sources: {
+    title?: string;
+    url: string;
   }[];
 }
 
+export interface PageSnapshot {
+  id: string;
+  platform: SocialPlatform;
+  handle: string;
+  dateKey: string;
+  followers: number;
+  following: number;
+  postsCount: number;
+  reachScore: number;
+  bioScore: number;
+  hookScore: number;
+  consistencyScore: number;
+  recordedAt: string;
+}
+
+export interface TrendItem {
+  id: string;
+  title: string;
+  niche: string;
+  period: 'daily' | 'monthly';
+  hook: string;
+  script: string;
+  coverText: string;
+  cta: string;
+  hashtags: string[];
+  bestTime: string;
+  whyViral: string;
+  sourceUrl?: string;
+  sourceTitle?: string;
+}
+
+export interface TrendRadarData {
+  updatedAt: string;
+  dateKey: string;
+  dailyTrends: TrendItem[];
+  monthlyTrends: TrendItem[];
+  occasions: {
+    title: string;
+    timing: string;
+    idea: string;
+  }[];
+  sources: {
+    title?: string;
+    url: string;
+  }[];
+}
+
+export interface TeamMemberInfo {
+  uid: string;
+  displayName: string;
+  email: string;
+  teamRole: 'owner' | 'editor';
+}
+
+export interface TeamState {
+  isOwner: boolean;
+  ownerUid: string;
+  ownerName: string;
+  inviteCode?: string;
+  members: TeamMemberInfo[];
+}

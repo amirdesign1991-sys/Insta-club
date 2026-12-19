@@ -16,12 +16,15 @@ import {
 import type {
   AppTab,
   InstagramAuditResult,
+  SavedIdea,
   ScheduledStory,
   SocialPlatform,
   StorySlideDraft,
+  TrendRadarData,
   UserProfile,
 } from '../types';
 import type { ClubSectionTab } from './ClubAndAdmin';
+import { TrendRadarCard } from './TrendRadarCard';
 
 const PLATFORM_META: {
   id: SocialPlatform;
@@ -102,6 +105,15 @@ interface HomeViewProps {
   completedTasksCount: number;
   totalTasksCount: number;
   auditResult: InstagramAuditResult | null;
+  trendRadar?: TrendRadarData | null;
+  isSignedIn?: boolean;
+  onSaveIdea?: (idea: {
+    kind: SavedIdea['kind'];
+    title: string;
+    content: string;
+    sourceAgent: string;
+  }) => Promise<void>;
+  onToast?: (msg: string) => void;
   onConnectPlatform: (
     handleOrUrl: string,
     niche: string,
@@ -132,6 +144,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   completedTasksCount,
   totalTasksCount,
   auditResult,
+  trendRadar,
+  isSignedIn,
+  onSaveIdea,
+  onToast,
   onConnectPlatform,
   onSelectEnergy,
   onNavigate,
@@ -495,8 +511,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   <Link2 className="w-4 h-4" />
                   {connecting
-                    ? `در حال اتصال و آنالیز ${activePlatformMeta.label}...`
-                    : `اتصال دائمی و آنالیز ${activePlatformMeta.label}`}
+                    ? `در حال ثبت و آنالیز ${activePlatformMeta.label}...`
+                    : `ثبت و آنالیز هوشمند پیج ${activePlatformMeta.label}`}
                 </button>
               </form>
             </>
@@ -614,8 +630,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {
                   key: 'video',
                   tab: 'story' as AppTab,
-                  title: 'تدوینگر ویدیو و ریلز هوشمند',
-                  sub: 'برش، فیلتر، موزیک، زیرنویس فارسی و ادیت خودکار با AI',
+                  title: 'ادیتور ویدیو، نور RGB و زیرنویس',
+                  sub: 'اصلاح نور، RGB، حذف سکوت و زیرنویس نئونی خودکار (۱۵ تا ۳۰ ثانیه)',
                   icon: Film,
                   accent: 'text-[#FF3E6C] bg-[#FF3E6C]/12',
                 },
@@ -689,6 +705,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Automated Daily & Monthly Trend Radar */}
+      <TrendRadarCard
+        initialData={trendRadar}
+        niche={profile?.niche || auditResult?.audit.inferredNiche || ''}
+        isSignedIn={Boolean(isSignedIn)}
+        onSaveIdea={onSaveIdea}
+        onSendSlidesToStoryStudio={onSendSlidesToStoryStudio}
+        onOpenVideoStudio={() => (onOpenVideoStudio ? onOpenVideoStudio() : onNavigate('story'))}
+        onToast={(msg) => onToast?.(msg)}
+      />
     </div>
   );
 };

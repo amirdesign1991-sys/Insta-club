@@ -587,20 +587,18 @@ export const StoryStudio: React.FC<StoryStudioProps> = ({
   const handleShare = async () => {
     const blob = await renderExportBlob(false);
     if (!blob) return;
-    const file = new File([blob], 'instaclub-story.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          files: [file],
-          title: storyTitle || 'استوری اینستا کلاب',
-          text: 'ساخته‌شده با استودیوی اینستا کلاب',
-        });
-        return;
-      } catch {
-        // User canceled share
-      }
+    const { shareMediaBlob } = await import('../lib/share');
+    const result = await shareMediaBlob({
+      blob,
+      filename: `instaclub-story-${Date.now()}.png`,
+      title: storyTitle || 'استوری اینستا کلاب',
+      text: layers.map((l) => l.text).join(' — ').slice(0, 220) || 'ساخته‌شده با استودیوی اینستا کلاب',
+    });
+    if (result === 'shared') {
+      onToast('پنجره اشتراک‌گذاری باز شد؛ استوری اینستاگرام را انتخاب کنید.');
+    } else if (result === 'downloaded') {
+      onToast('تصویر باکیفیت استوری دانلود شد؛ داخل اینستاگرام بارگذاری کنید.');
     }
-    await handleDownload(false);
   };
 
   const handleScheduleStory = async () => {

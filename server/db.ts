@@ -8,10 +8,14 @@ import type {
   ConnectedPage,
   DailyTask,
   DmThread,
+  PageSnapshot,
   SavedIdea,
   ScheduledStory,
   SubscriptionRequest,
+  TeamState,
+  TrendRadarData,
   UserProfile,
+  VideoQuotaState,
 } from '../src/types';
 
 export interface StoredUser extends UserProfile {
@@ -35,9 +39,12 @@ export interface DatabaseState {
   autoReplies: Record<string, AutoReplyRule[]>;
   tasks: Record<string, DailyTask[]>;
   connectedPages: Record<string, ConnectedPage[]>;
+  pageHistory: Record<string, PageSnapshot[]>;
   dmThreads: Record<string, DmThread[]>;
   communityMessages: CommunityMessage[];
   subscriptionRequests: SubscriptionRequest[];
+  trendRadar: TrendRadarData | null;
+  videoExports: Record<string, string[]>;
 }
 
 export const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'amirdesign1991@gmail.com')
@@ -80,9 +87,12 @@ function createEmptyDb(): DatabaseState {
     autoReplies: {},
     tasks: {},
     connectedPages: {},
+    pageHistory: {},
     dmThreads: {},
     communityMessages: [],
     subscriptionRequests: [],
+    trendRadar: null,
+    videoExports: {},
   };
 }
 
@@ -106,11 +116,14 @@ function loadDbFromDisk(): DatabaseState {
       autoReplies: parsed.autoReplies || {},
       tasks: parsed.tasks || {},
       connectedPages: parsed.connectedPages || {},
+      pageHistory: parsed.pageHistory || {},
       dmThreads: parsed.dmThreads || {},
       communityMessages: Array.isArray(parsed.communityMessages) ? parsed.communityMessages : [],
       subscriptionRequests: Array.isArray(parsed.subscriptionRequests)
         ? parsed.subscriptionRequests
         : [],
+      trendRadar: parsed.trendRadar || null,
+      videoExports: parsed.videoExports || {},
     };
   } catch {
     return createEmptyDb();
@@ -295,3 +308,101 @@ export function verifySessionToken(token: string): StoredUser | null {
 export function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 }
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function generateInviteCode(): string {
+  const bytes = crypto.randomBytes(6);
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return code;
+}
+
+export function getWorkspaceUid(user: StoredUser): string {
+  if (user.teamOwnerUid && state.users[user.teamOwnerUid]) {
+    return user.teamOwnerUid;
+  }
+  return user.uid;
+}
+
+export function buildTeamState(user: StoredUser): TeamState {
+  const ownerUid = getWorkspaceUid(user);
+  const owner = state.users[ownerUid] || user;
+  const isOwner = ownerUid === user.uid;
+  const members = Object.values(state.users)
+    .filter((u) => u.uid !== ownerUid && u.teamOwnerUid === ownerUid)
+    .map((u) => ({
+      uid: u.uid,
+      displayName: u.displayName,
+      email: u.email,
+      teamRole: 'editor' as const,
+    }));
+
+  return {
+    isOwner,
+    ownerUid,
+    ownerName: owner.displayName,
+    inviteCode: isOwner ? owner.teamInviteCode : undefined,
+    members: [
+      {
+        uid: owner.uid,
+        displayName: owner.displayName,
+        email: owner.email,
+        teamRole: 'owner',
+      },
+      ...members,
+    ],
+  };
+}
+
+const VIDEO_QUOTA_WINDOW_DAYS = 7;
+
+export function getVideoQuota(user: StoredUser): VideoQuotaState {
+  const isUnlimited = user.role === 'admin';
+  const now = Date.now();
+  const windowMs = VIDEO_QUOTA_WINDOW_DAYS * 86_400_000;
+  const rawList = state.videoExports[user.uid] || [];
+  const recent = rawList
+    .map((iso) => ({ iso, ms: new Date(iso).getTime() }))
+    .filter((item) => !Number.isNaN(item.ms) && now - item.ms < windowMs)
+    .sort((a, b) => a.ms - b.ms);
+
+  // Determine limit: Admin = unlimited, Pro = 2/week, Free = 1 trial/week (no cost to us since rendering is on-device)
+  const limit = isUnlimited ? 999 : user.planTier === 'pro' ? 2 : 1;
+  const used = recent.length;
+  const remaining = isUnlimited ? 999 : Math.max(0, limit - used);
+  const oldestMs = recent[0]?.ms;
+  const nextResetAt =
+    !isUnlimited && used >= limit && oldestMs
+      ? new Date(oldestMs + windowMs).toISOString()
+      : undefined;
+
+  return {
+    used,
+    limit,
+    remaining,
+    windowDays: VIDEO_QUOTA_WINDOW_DAYS,
+    isUnlimited,
+    planTier: user.planTier,
+    nextResetAt,
+  };
+}
+
+export function consumeVideoQuota(user: StoredUser): { ok: boolean; quota: VideoQuotaState } {
+  const current = getVideoQuota(user);
+  if (!current.isUnlimited && current.remaining <= 0) {
+    return { ok: false, quota: current };
+  }
+  const nowIso = new Date().toISOString();
+  const windowMs = VIDEO_QUOTA_WINDOW_DAYS * 86_400_000;
+  const existing = (state.videoExports[user.uid] || []).filter((iso) => {
+    const ms = new Date(iso).getTime();
+    return !Number.isNaN(ms) && Date.now() - ms < windowMs;
+  });
+  state.videoExports[user.uid] = [...existing, nowIso].slice(-30);
+  saveDb();
+  return { ok: true, quota: getVideoQuota(user) };
+}
+
+

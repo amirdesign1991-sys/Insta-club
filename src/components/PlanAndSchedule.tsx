@@ -146,21 +146,16 @@ export const PlanAndSchedule: React.FC<PlanAndScheduleProps> = ({
       try {
         const blobRes = await fetch(story.canvasDataUrl);
         const blob = await blobRes.blob();
-        const file = new File([blob], `story-${story.id}.png`, { type: 'image/png' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: story.title,
-            text: story.captionText || '',
-          });
-        } else {
-          const a = document.createElement('a');
-          a.href = story.canvasDataUrl;
-          a.download = `${story.title}.png`;
-          a.click();
-        }
+        const { shareMediaBlob } = await import('../lib/share');
+        const result = await shareMediaBlob({
+          blob,
+          filename: `story-${story.id}.png`,
+          title: story.title,
+          text: story.captionText || '',
+        });
+        if (result === 'cancelled') return;
       } catch {
-        // ignore user cancel
+        // ignore cancel
       }
     }
     await onMarkStoryPublished(story);
@@ -178,8 +173,8 @@ export const PlanAndSchedule: React.FC<PlanAndScheduleProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               {activeSlotsCount} از ۵ استوری در صف انتشار ·{' '}
               {metaStatus?.configured
-                ? 'انتشار خودکار رسمی متا فعال است'
-                : 'ارسال یادآور سر ساعت در نوار وضعیت گوشی برای انتشار فوری'}
+                ? 'انتشار خودکار رسمی فعال است'
+                : 'یادآور هوشمند سر ساعت در نوار وضعیت + ارسال یک‌لمسی به استوری گوشی'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -262,7 +257,7 @@ export const PlanAndSchedule: React.FC<PlanAndScheduleProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF3E6C] text-white text-[11px] font-semibold cursor-pointer"
                       >
                         <Share2 className="w-3 h-3" />
-                        انتشار الان
+                        ارسال یک‌لمسی
                       </button>
                     )}
                     <button

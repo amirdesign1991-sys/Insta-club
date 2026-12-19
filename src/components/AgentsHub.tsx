@@ -640,7 +640,7 @@ export const AgentsHub: React.FC<AgentsHubProps> = ({
           {/* Prepared keyword auto-reply rules */}
           <div className="lg:col-span-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-4 space-y-4">
             <div>
-              <h3 className="text-base font-bold">پاسخ‌های خودکار آماده (کلمه کلیدی)</h3>
+              <h3 className="text-base font-bold">پاسخ‌ساز سریع دایرکت و کامنت</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 پاسخ‌های آماده برای کلمات کلیدی پرکاربرد مشتریان را اینجا ذخیره کنید تا همیشه سریع کپی و ارسال شوند.
               </p>

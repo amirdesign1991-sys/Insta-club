@@ -37,13 +37,18 @@ import type {
   DmThread,
   InstagramAuditResult,
   MetaStatus,
+  PageSnapshot,
   SavedIdea,
   ScheduledStory,
   SocialPlatform,
   StorySlideDraft,
   SubscriptionPlanId,
   SubscriptionRequest,
+  TeamState,
+  TrendRadarData,
   UserProfile,
+  VideoQuotaState,
+  VideoStylePreset,
 } from './types';
 
 const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -65,10 +70,14 @@ interface BootstrapPayload {
   autoReplyRules?: AutoReplyRule[];
   tasks?: DailyTask[];
   savedPages?: ConnectedPage[];
+  pageHistory?: PageSnapshot[];
   dmThreads?: DmThread[];
   messages?: CommunityMessage[];
   subscriptionRequests?: SubscriptionRequest[];
   adminUsers?: UserProfile[];
+  team?: TeamState;
+  trendRadar?: TrendRadarData | null;
+  videoQuota?: VideoQuotaState;
 }
 
 export default function App() {
@@ -83,11 +92,16 @@ export default function App() {
   const [autoReplyRules, setAutoReplyRules] = useState<AutoReplyRule[]>([]);
   const [tasks, setTasks] = useState<DailyTask[]>([]);
   const [savedPages, setSavedPages] = useState<ConnectedPage[]>([]);
+  const [pageHistory, setPageHistory] = useState<PageSnapshot[]>([]);
   const [dmThreads, setDmThreads] = useState<DmThread[]>([]);
   const [messages, setMessages] = useState<CommunityMessage[]>([]);
   const [subscriptionRequests, setSubscriptionRequests] = useState<SubscriptionRequest[]>([]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [team, setTeam] = useState<TeamState | null>(null);
+  const [trendRadar, setTrendRadar] = useState<TrendRadarData | null>(null);
+  const [videoQuota, setVideoQuota] = useState<VideoQuotaState | null>(null);
+  const [incomingVideoPreset, setIncomingVideoPreset] = useState<VideoStylePreset | null>(null);
   const [metaStatus, setMetaStatus] = useState<MetaStatus | null>(null);
   const [auditResult, setAuditResult] = useState<InstagramAuditResult | null>(null);
   const [incomingDrafts, setIncomingDrafts] = useState<StorySlideDraft[]>([]);
@@ -114,10 +128,13 @@ export default function App() {
     setAutoReplyRules([]);
     setTasks([]);
     setSavedPages([]);
+    setPageHistory([]);
     setDmThreads([]);
     setMessages([]);
     setSubscriptionRequests([]);
     setAdminUsers([]);
+    setTeam(null);
+    setVideoQuota(null);
   }, []);
 
   const hydrateBootstrap = useCallback((data: BootstrapPayload) => {
@@ -128,12 +145,16 @@ export default function App() {
     if (Array.isArray(data.autoReplyRules)) setAutoReplyRules(data.autoReplyRules);
     if (Array.isArray(data.tasks)) setTasks(data.tasks);
     if (Array.isArray(data.savedPages)) setSavedPages(data.savedPages);
+    if (Array.isArray(data.pageHistory)) setPageHistory(data.pageHistory);
     if (Array.isArray(data.dmThreads)) setDmThreads(data.dmThreads);
     if (Array.isArray(data.messages)) setMessages(data.messages);
     if (Array.isArray(data.subscriptionRequests)) {
       setSubscriptionRequests(data.subscriptionRequests);
     }
     if (Array.isArray(data.adminUsers)) setAdminUsers(data.adminUsers);
+    if (data.team) setTeam(data.team);
+    if (data.trendRadar !== undefined) setTrendRadar(data.trendRadar);
+    if (data.videoQuota) setVideoQuota(data.videoQuota);
   }, []);
 
   const handleApiError = useCallback(
@@ -279,7 +300,11 @@ export default function App() {
       manualBio: string,
       platform: SocialPlatform,
     ) => {
-      const data = await apiFetch<{ user: UserProfile; savedPages: ConnectedPage[] }>(
+      const data = await apiFetch<{
+        user: UserProfile;
+        savedPages: ConnectedPage[];
+        pageHistory?: PageSnapshot[];
+      }>(
         '/api/pages/save',
         {
           method: 'POST',
@@ -305,6 +330,7 @@ export default function App() {
       );
       if (data?.user) setProfile(data.user);
       if (Array.isArray(data?.savedPages)) setSavedPages(data.savedPages);
+      if (Array.isArray(data?.pageHistory)) setPageHistory(data.pageHistory);
     },
     [profile?.niche],
   );
@@ -832,6 +858,62 @@ export default function App() {
     }
   };
 
+  const handleGenerateTeamInvite = async (rotate = false) => {
+    if (!requireSignedIn()) return;
+    try {
+      const data = await apiFetch<{ team: TeamState; user: UserProfile }>('/api/team/invite', {
+        method: 'POST',
+      });
+      if (data?.team) setTeam(data.team);
+      if (data?.user) setProfile(data.user);
+      showToast(rotate ? 'کد دعوت جدید ساخته شد و کد قبلی منقضی گردید.' : 'کد دعوت تیم آماده ارسال است.');
+    } catch (err) {
+      handleApiError(err, 'خطا در ساخت کد دعوت تیم');
+    }
+  };
+
+  const handleJoinTeam = async (inviteCode: string) => {
+    if (!requireSignedIn()) return;
+    try {
+      const data = await apiFetch<BootstrapPayload>('/api/team/join', {
+        method: 'POST',
+        body: JSON.stringify({ inviteCode }),
+      });
+      hydrateBootstrap(data);
+      setAuditResult(null);
+      showToast('با موفقیت به فضای کاری تیمی متصل شدید!');
+    } catch (err) {
+      handleApiError(err, 'کد دعوت معتبر نبود یا اتصال انجام نشد.');
+    }
+  };
+
+  const handleLeaveTeam = async () => {
+    if (!profile) return;
+    try {
+      const data = await apiFetch<BootstrapPayload>('/api/team/leave', {
+        method: 'POST',
+      });
+      hydrateBootstrap(data);
+      setAuditResult(null);
+      showToast('از تیم خارج شدید و به فضای کاری شخصی خود بازگشتید.');
+    } catch (err) {
+      handleApiError(err, 'خطا در خروج از تیم');
+    }
+  };
+
+  const handleRemoveTeamMember = async (memberUid: string) => {
+    if (!profile) return;
+    try {
+      const data = await apiFetch<{ team: TeamState }>(`/api/team/members/${memberUid}`, {
+        method: 'DELETE',
+      });
+      if (data?.team) setTeam(data.team);
+      showToast('عضو تیم حذف شد.');
+    } catch (err) {
+      handleApiError(err, 'خطا در حذف عضو تیم');
+    }
+  };
+
   // Banned user lockout screen
   if (profile?.status === 'banned') {
     return (
@@ -1000,6 +1082,10 @@ export default function App() {
               completedTasksCount={completedTasksCount}
               totalTasksCount={tasks.length}
               auditResult={auditResult}
+              trendRadar={trendRadar}
+              isSignedIn={Boolean(profile)}
+              onSaveIdea={handleSaveIdea}
+              onToast={showToast}
               onConnectPlatform={handleConnectPlatform}
               onSelectEnergy={handleSelectEnergy}
               onNavigate={setActiveTab}
@@ -1020,6 +1106,7 @@ export default function App() {
             <MyPageView
               profile={profile}
               savedPages={savedPages}
+              pageHistory={pageHistory}
               dmThreads={dmThreads}
               scheduledStories={scheduledStories}
               savedIdeas={savedIdeas}
@@ -1029,6 +1116,11 @@ export default function App() {
               onUpdateDmThread={handleUpdateDmThread}
               onDeleteDmThread={handleDeleteDmThread}
               onNavigate={setActiveTab}
+              onApplyVideoPreset={(preset) => {
+                setIncomingVideoPreset(preset);
+                setStudioMode('video');
+                setActiveTab('story');
+              }}
               onToast={showToast}
             />
           )}
@@ -1058,7 +1150,7 @@ export default function App() {
                   }`}
                 >
                   <Film className="w-4 h-4 shrink-0" />
-                  <span>تدوینگر ویدیو و ریلز (AI)</span>
+                  <span>ادیتور ویدیو، نور و زیرنویس</span>
                 </button>
               </div>
 
@@ -1070,7 +1162,15 @@ export default function App() {
                   onToast={showToast}
                 />
               ) : (
-                <VideoStudio niche={profile?.niche || ''} onToast={showToast} />
+                <VideoStudio
+                  isSignedIn={Boolean(profile)}
+                  videoQuota={videoQuota}
+                  incomingPreset={incomingVideoPreset}
+                  onConsumeQuota={setVideoQuota}
+                  onRequireSignIn={() => setAuthModalOpen(true)}
+                  onOpenSubscription={() => openClubSection('subscription')}
+                  onToast={showToast}
+                />
               )}
             </div>
           )}
@@ -1147,6 +1247,11 @@ export default function App() {
                 setAuthModalOpen(true);
               }}
               onToast={showToast}
+              team={team}
+              onGenerateTeamInvite={handleGenerateTeamInvite}
+              onJoinTeam={handleJoinTeam}
+              onLeaveTeam={handleLeaveTeam}
+              onRemoveTeamMember={handleRemoveTeamMember}
             />
           )}
         </div>

@@ -23,15 +23,19 @@ import type {
   LiveMetaConversation,
   LiveMetaPage,
   MetaStatus,
+  PageSnapshot,
   SavedIdea,
   ScheduledStory,
   SocialPlatform,
+  TopVideoBlueprint,
   UserProfile,
+  VideoStylePreset,
 } from '../types';
 
 interface MyPageViewProps {
   profile: UserProfile | null;
   savedPages: ConnectedPage[];
+  pageHistory?: PageSnapshot[];
   dmThreads: DmThread[];
   scheduledStories: ScheduledStory[];
   savedIdeas: SavedIdea[];
@@ -54,6 +58,7 @@ interface MyPageViewProps {
   ) => Promise<void>;
   onDeleteDmThread: (id: string) => Promise<void>;
   onNavigate: (tab: AppTab) => void;
+  onApplyVideoPreset?: (preset: VideoStylePreset) => void;
   onToast: (msg: string) => void;
 }
 
@@ -83,6 +88,7 @@ function getExternalInboxUrl(platform: SocialPlatform, handle: string): string {
 export const MyPageView: React.FC<MyPageViewProps> = ({
   profile,
   savedPages,
+  pageHistory = [],
   dmThreads,
   scheduledStories,
   savedIdeas,
@@ -92,6 +98,7 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
   onUpdateDmThread,
   onDeleteDmThread,
   onNavigate,
+  onApplyVideoPreset,
   onToast,
 }) => {
   const availablePlatforms: SocialPlatform[] = (['instagram', 'eitaa', 'rubika', 'bale'] as SocialPlatform[]).filter(
@@ -114,6 +121,13 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
   const [liveMetaPage, setLiveMetaPage] = useState<LiveMetaPage | null>(null);
   const [liveMetaDms, setLiveMetaDms] = useState<LiveMetaConversation[]>([]);
   const [metaDmConnected, setMetaDmConnected] = useState(false);
+  const [chartMetric, setChartMetric] = useState<'followers' | 'reachScore'>('followers');
+
+  // Top-video pattern analyzer state
+  const [bpHandle, setBpHandle] = useState('');
+  const [bpNotes, setBpNotes] = useState('');
+  const [bpLoading, setBpLoading] = useState(false);
+  const [blueprint, setBlueprint] = useState<TopVideoBlueprint | null>(null);
   const [selectedConvId, setSelectedConvId] = useState<string>('');
   const [liveReplyText, setLiveReplyText] = useState('');
   const [sendingLiveReply, setSendingLiveReply] = useState(false);
@@ -479,6 +493,307 @@ export const MyPageView: React.FC<MyPageViewProps> = ({
           <div className="rounded-xl bg-black/[0.02] dark:bg-white/[0.03] p-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
             <div className="font-bold text-[#7B42F6]">آخرین تحلیل ذخیره‌شده پیج شما:</div>
             <p>{savedPage.summary}</p>
+          </div>
+        )}
+      </section>
+
+      {/* Daily Growth History Chart (SVG, zero external deps) */}
+      {(() => {
+        const series = [...pageHistory]
+          .filter((h) => h.platform === selectedPlatform)
+          .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+        if (series.length === 0) return null;
+        const values = series.map((s) =>
+          chartMetric === 'followers' ? s.followers : s.reachScore,
+        );
+        const latest = values[values.length - 1] ?? 0;
+        const prev = values.length >= 2 ? values[values.length - 2] : latest;
+        const delta = latest - prev;
+        const minV = Math.min(...values);
+        const maxV = Math.max(...values);
+        const span = Math.max(1, maxV - minV);
+        const w = 520;
+        const h = 120;
+        const padX = 16;
+        const padY = 16;
+        const points = series.map((s, idx) => {
+          const val = chartMetric === 'followers' ? s.followers : s.reachScore;
+          const x =
+            series.length === 1
+              ? w / 2
+              : padX + (idx / (series.length - 1)) * (w - padX * 2);
+          const y = h - padY - ((val - minV) / span) * (h - padY * 2);
+          return { x, y, val, dateKey: s.dateKey };
+        });
+        const linePath = points
+          .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+          .join(' ');
+        const areaPath =
+          points.length > 1
+            ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${h - padY} L ${points[0].x.toFixed(1)} ${h - padY} Z`
+            : '';
+
+        return (
+          <section className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h2 className="text-base font-bold">نمودار تاریخچه رشد روزانه پیج</h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {series.length} اسنپ‌شات ثبت‌شده
+                  {series.length >= 2 && (
+                    <span
+                      className={`mr-2 font-bold ${
+                        delta > 0
+                          ? 'text-emerald-500'
+                          : delta < 0
+                            ? 'text-rose-500'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      ({delta > 0 ? `+${delta.toLocaleString('fa-IR')}` : delta.toLocaleString('fa-IR')}{' '}
+                      نسبت به قبل)
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="surface-recessed p-1 rounded-xl flex gap-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setChartMetric('followers')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    chartMetric === 'followers' ? 'bg-[#FF3E6C] text-white' : 'text-slate-500'
+                  }`}
+                >
+                  دنبال‌کننده
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartMetric('reachScore')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    chartMetric === 'reachScore' ? 'bg-[#7B42F6] text-white' : 'text-slate-500'
+                  }`}
+                >
+                  امتیاز رشد
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl surface-recessed p-3">
+              <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-32 overflow-visible">
+                <defs>
+                  <linearGradient id="growthGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={chartMetric === 'followers' ? '#FF3E6C' : '#7B42F6'} stopOpacity="0.35" />
+                    <stop offset="100%" stopColor={chartMetric === 'followers' ? '#FF3E6C' : '#7B42F6'} stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                {areaPath && <path d={areaPath} fill="url(#growthGrad)" />}
+                {points.length > 1 && (
+                  <path
+                    d={linePath}
+                    fill="none"
+                    stroke={chartMetric === 'followers' ? '#FF3E6C' : '#7B42F6'}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+                {points.map((p) => (
+                  <circle
+                    key={p.dateKey}
+                    cx={p.x}
+                    cy={p.y}
+                    r="4"
+                    fill={chartMetric === 'followers' ? '#FF3E6C' : '#7B42F6'}
+                  />
+                ))}
+              </svg>
+              <div className="flex justify-between text-[10px] text-slate-400 tabular-nums mt-1 px-1" dir="ltr">
+                <span>{series[0]?.dateKey}</span>
+                {series.length > 1 && <span>{series[series.length - 1]?.dateKey}</span>}
+              </div>
+            </div>
+
+            {series.length === 1 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                هر روز با زدن دکمه «بروزرسانی آمار پیج»، یک نقطه جدید روی نمودار ثبت می‌شود تا روند رشد هفتگی و ماهانه پیجتان مشخص شود.
+              </p>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* Top-Video Pattern Analyzer (Analyze best videos & clone style into VideoStudio) */}
+      <section className="rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141824] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#FF3E6C]" />
+              <span>آنالیز و الگوبرداری از بهترین ویدیوهای پیج</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              آیدی پیج خود یا رقیب و توضیح کوتاه بهترین ویدیو را بنویسید تا فرمول قلاب، نور/RGB، زیرنویس و ۳ سناریوی آماده ۱۵ تا ۲۵ ثانیه‌ای ساخته شود.
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const targetHandle = (bpHandle || activeHandle || '').trim();
+            const nicheVal = (savedPage?.niche || profile?.niche || '').trim();
+            if (!targetHandle && !nicheVal && !bpNotes.trim()) {
+              onToast('آیدی پیج یا توضیح کوتاه بهترین ویدیو را وارد کنید.');
+              return;
+            }
+            setBpLoading(true);
+            try {
+              const res = await fetch(apiUrl('/api/platform/top-video-blueprint'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  handle: targetHandle,
+                  platform: selectedPlatform,
+                  niche: nicheVal,
+                  topVideoNotes: bpNotes.trim(),
+                }),
+              });
+              const data = (await res.json()) as TopVideoBlueprint & { error?: string };
+              if (!res.ok) throw new Error(data.error || 'خطا در آنالیز بهترین ویدیوها.');
+              setBlueprint(data);
+              onToast('الگوی بهترین ویدیوها و ۳ سناریوی الگوبرداری آماده شد.');
+            } catch (err) {
+              onToast(err instanceof Error ? err.message : 'تحلیل انجام نشد.');
+            } finally {
+              setBpLoading(false);
+            }
+          }}
+          className="space-y-2.5"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              dir="ltr"
+              value={bpHandle}
+              onChange={(e) => setBpHandle(e.target.value)}
+              placeholder={activeHandle ? `@${activeHandle}` : '@competitor_page'}
+              className="rounded-xl surface-recessed px-3 py-2.5 text-xs text-left"
+            />
+            <input
+              type="text"
+              value={bpNotes}
+              onChange={(e) => setBpNotes(e.target.value)}
+              placeholder="مثال: بهترین ویدیویم آنباکس ۲۰ ثانیه‌ای با نور گرم بود..."
+              className="sm:col-span-2 rounded-xl surface-recessed px-3 py-2.5 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={bpLoading}
+            className="btn-primary w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{bpLoading ? 'در حال جست‌وجو و الگوبرداری...' : 'استخراج الگوی بهترین ویدیوها'}</span>
+          </button>
+        </form>
+
+        {blueprint && (
+          <div className="space-y-4 pt-3 border-t border-black/10 dark:border-white/10">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl surface-recessed p-3 space-y-1">
+                <div className="font-bold text-[#FF3E6C]">فرمول قلاب برنده</div>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {blueprint.hookFormula}
+                </p>
+              </div>
+              <div className="rounded-xl surface-recessed p-3 space-y-1">
+                <div className="font-bold text-[#7B42F6]">ریتم کات و مدت ایده‌آل</div>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  مدت پیشنهادی: <strong className="tabular-nums">{blueprint.recommendedDurationSec} ثانیه</strong> · {blueprint.pacingTip}
+                </p>
+              </div>
+              <div className="rounded-xl surface-recessed p-3 space-y-1">
+                <div className="font-bold text-emerald-500">نور، RGB و استایل زیرنویس</div>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {blueprint.recommendedLighting}
+                </p>
+              </div>
+            </div>
+
+            {onApplyVideoPreset && (
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyVideoPreset({
+                    filterId: blueprint.recommendedFilterId,
+                    subtitleEffect: blueprint.recommendedSubtitleEffect,
+                    neonColor: blueprint.recommendedNeonColor,
+                    ambientColor: blueprint.recommendedAmbientColor,
+                    ambientIntensity: 24,
+                    label: 'الگوی بهترین ویدیو',
+                  })
+                }
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#7B42F6] text-white text-xs font-bold cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>اعمال تنظیمات نور، RGB و افکت زیرنویس در ویدیوساز</span>
+              </button>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {blueprint.blueprints.map((item, idx) => (
+                <div
+                  key={`${item.title}_${idx}`}
+                  className="rounded-xl border border-black/10 dark:border-white/10 p-3.5 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-bold leading-snug">{item.title}</div>
+                    <span className="text-[10px] font-bold text-[#FF3E6C] shrink-0 tabular-nums">
+                      {item.targetDurationSec}s
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#7B42F6] font-semibold">
+                    قلاب: «{item.hook}»
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                    {item.script}
+                  </p>
+                  <div className="flex items-center justify-between pt-1.5 border-t border-black/5 dark:border-white/5 text-[10px] text-slate-400">
+                    <span>زمان انتشار: {item.bestTime}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(
+                          `عنوان: ${item.title}\nقلاب: ${item.hook}\nسناریو:\n${item.script}\nCTA: ${item.cta}`,
+                        );
+                        onToast('سناریوی الگوبرداری کپی شد.');
+                      }}
+                      className="inline-flex items-center gap-1 text-[#FF3E6C] font-bold cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      کپی
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {blueprint.sources.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                <span>منابع بررسی‌شده:</span>
+                {blueprint.sources.map((src) => (
+                  <a
+                    key={src.url}
+                    href={src.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 underline hover:text-[#FF3E6C]"
+                  >
+                    <span>{src.title || src.url.slice(0, 32)}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </section>
